@@ -111,7 +111,7 @@ python-dotenv==1.2.4
     #   nova-hub
     #   pydantic-settings
     #   uvicorn
-python-jose==3.3.0
+python-jose==3.5.0
     # via nova-hub
 python-multipart==0.0.34
     # via nova-hub

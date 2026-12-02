@@ -23,7 +23,7 @@ jobs:
     # binary that hangs at startup in this runner's container (runs 77-81),
     # so the emulator tests run in local suites only.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v5
         with:

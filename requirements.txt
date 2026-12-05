@@ -52,8 +52,6 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-greenlet==3.3.0 ; (python_full_version < '3.13' and platform_machine == 'AMD64') or (python_full_version < '3.13' and platform_machine == 'WIN32') or (python_full_version < '3.13' and platform_machine == 'aarch64') or (python_full_version < '3.13' and platform_machine == 'amd64') or (python_full_version < '3.13' and platform_machine == 'ppc64le') or (python_full_version < '3.13' and platform_machine == 'win32') or (python_full_version < '3.13' and platform_machine == 'x86_64')
-    # via sqlalchemy
 h11==0.16.0
     # via
     #   httpcore
@@ -123,7 +121,7 @@ six==1.17.0
     # via ecdsa
 soupsieve==2.8.3
     # via beautifulsoup4
-sqlalchemy==2.0.36
+sqlalchemy==2.1.10
     # via
     #   alembic
     #   nova-hub

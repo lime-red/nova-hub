@@ -43,6 +43,7 @@ OFFLINE_AFTER = dt.timedelta(hours=1)        # no token at all
 STOPPED_AFTER = dt.timedelta(hours=1)        # no listing of this league
 BACKLOG_AFTER = dt.timedelta(days=1)         # oldest waiting packet
 SILENT_AFTER = dt.timedelta(days=2)          # the game's last recon from the board
+DIRECT_WINDOW = dt.timedelta(days=7)         # direct board-to-board packets counted
 # IB runs its planetary step every few minutes (the docs say 15), and every run
 # answers the probes waiting for it, so hours without one mean its maintenance
 # is not running. Two days, BRE's figure, hid a board whose maintenance never ran.
@@ -61,6 +62,7 @@ STATES = {
     "below_min": "Below the league's minimum version",
     "game_silent": "Hub game has not heard from it",
     "other_rules": "Playing by other rules",
+    "routes_around_hub": "Sends mail around the hub",
     "out_of_date": "Game version differs from the hub's",
     "ok": "OK",
     "not_member": "Polls a league it is not a member of",
@@ -73,6 +75,8 @@ _BBSINFO_SEEN = re.compile(
 _BBSINFO_NONE = re.compile(r"^\s*(\d+)\)\s+No Recons? Rec(?:ie|ei)ved", re.I)
 _ROUTES_HEAD = re.compile(r"Routing Paths of BBS #\s*(\d+)", re.I)
 _ROUTES_MISSING = re.compile(r"Information missing for BBS #\s*(\d+)", re.I)
+# "To BBS #6: 3->1->6"
+_ROUTES_PATH = re.compile(r"To BBS #\s*(\d+):\s*(\d+(?:\s*->\s*\d+)*)", re.I)
 
 
 @dataclass
@@ -122,6 +126,33 @@ def parse_routes(text: str) -> Dict[int, bool]:
     return out
 
 
+def parse_route_paths(text: str) -> Dict[int, Dict[int, List[int]]]:
+    """Board index -> destination -> the path the game says its mail takes.
+
+    ROUTEINFO lists each board's routing as that board reported it, so a board
+    whose own nodes file or route.cfg sends mail straight to another member
+    shows here as "3->6" where every other board says "2->1->6" (#242).
+    """
+    out: Dict[int, Dict[int, List[int]]] = {}
+    board = None
+    for line in (text or "").splitlines():
+        m = _ROUTES_HEAD.search(line)
+        if m:
+            board = int(m.group(1))
+            out.setdefault(board, {})
+            continue
+        m = _ROUTES_PATH.search(line)
+        if m and board is not None:
+            out[board][int(m.group(1))] = [int(n) for n in re.split(r"\s*->\s*", m.group(2))]
+    return out
+
+
+def bypasses(paths: Dict[int, List[int]], hub_index: int) -> List[str]:
+    """A board's routes to other members that do not pass through the hub."""
+    return ["->".join(str(n) for n in path) for dest, path in sorted(paths.items())
+            if dest != hub_index and hub_index not in path]
+
+
 @dataclass
 class GameView:
     """What the hub's copy of the game says about the board."""
@@ -132,6 +163,12 @@ class GameView:
     version: Optional[str] = None
     hub_version: Optional[str] = None
     routing_missing: Optional[bool] = None        # None: no routes listing (IB)
+    # Where the hub routes mail (League.hub_routes_mail): the board's routes
+    # that skip the hub, per ROUTEINFO, and the packets it sent straight to
+    # another member within DIRECT_WINDOW (#242).
+    bypasses: List[str] = field(default_factory=list)
+    direct_packets: int = 0
+    direct_newest: Optional[str] = None
     line: Optional[str] = None                    # the BBSINFO line, verbatim
     # IB only, from the board's packets and the hub's game (ib_hub_game).
     ruleset: Optional[str] = None                 # the rules the board says it plays
@@ -227,7 +264,25 @@ def _sr_view(listings, league: League, index: int, hub_index: int) -> Optional[G
         known = parse_routes(routes.file_data)
         if index in known:
             view.routing_missing = not known[index]
+        if league.hub_routes_mail is not False and index != hub_index:
+            view.bypasses = bypasses(parse_route_paths(routes.file_data).get(index, {}), hub_index)
     return view
+
+
+def _fill_direct(db: Session, league: League, view: GameView, board: str, hub: str) -> None:
+    """Packets the board addressed straight to another member, lately.
+
+    Nodelists are queued from source "00" and are not the board's mail.
+    """
+    if league.hub_routes_mail is False:
+        return
+    direct = (db.query(Packet)
+              .filter(Packet.league_id == league.id, Packet.source_bbs_index == board,
+                      Packet.dest_bbs_index.notin_((hub, "00")),
+                      Packet.uploaded_at >= utcnow() - DIRECT_WINDOW))
+    view.direct_packets = direct.count()
+    if view.direct_packets:
+        view.direct_newest = direct.order_by(Packet.id.desc()).first().filename
 
 
 def _stored_json(packet: Packet, data_dir: Optional[Path]) -> Optional[dict]:
@@ -416,6 +471,14 @@ def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
                                    + ("before the last run" if g.source == "bbsinfo" else "ago"))
         if g.routing_missing:
             return "game_silent", "routing information missing"
+        if g.bypasses or g.direct_packets:
+            why = []
+            if g.bypasses:
+                why.append("ROUTEINFO " + ", ".join(g.bypasses))
+            if g.direct_packets:
+                why.append(f"{g.direct_packets} packet(s) sent direct in "
+                           f"{DIRECT_WINDOW.days} days, newest {g.direct_newest}")
+            return "routes_around_hub", "; ".join(why)
     if g is not None and g.source == "timecheck":
         # IB boards may run any version from the league's minimum up, so a
         # version unlike the hub's is not a fault; rules unlike the league's are.
@@ -484,6 +547,8 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
                 s.game = _ib_view(db, league, board, hub, data_dir, games.get(league.id))
             else:
                 s.game = _sr_view(listings, league, index, hub_index)
+                if s.game is not None and not is_hub:
+                    _fill_direct(db, league, s.game, board, hub)
         s.state, s.state_detail = _state(s, now, since, is_hub)
         out.append(s)
     return out

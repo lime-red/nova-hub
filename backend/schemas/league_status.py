@@ -28,6 +28,11 @@ class GameViewInfo(BaseModel):
     hub_version: Optional[str] = None
     routing_missing: Optional[bool] = None
     line: Optional[str] = None  # the BBSINFO line, verbatim
+    # BRE, FE where the hub routes mail: routes that skip the hub ("3->6"), and
+    # packets the board sent straight to another member lately (#242).
+    bypasses: List[str] = []
+    direct_packets: int = 0
+    direct_newest: Optional[str] = None
     # Immortal Barons only: from the board's packets and the hub's own game.
     ruleset: Optional[str] = None  # the rules fingerprint the board says it plays by
     league_ruleset: Optional[str] = None  # the fingerprint of the rules the hub's game sends
@@ -91,6 +96,8 @@ class LeagueStatusRow(BaseModel):
                 source=g.source, as_of=_utc(g.as_of), heard=g.heard,
                 last_heard=_utc(g.last_heard), version=g.version, hub_version=g.hub_version,
                 routing_missing=g.routing_missing, line=g.line,
+                bypasses=g.bypasses, direct_packets=g.direct_packets,
+                direct_newest=g.direct_newest,
                 ruleset=g.ruleset, league_ruleset=g.league_ruleset, min_version=g.min_version,
                 notice=g.notice, notice_at=_utc(g.notice_at), last_accepted=_utc(g.last_accepted),
                 held=g.held, protocol_held=g.protocol_held, round_trip_days=g.round_trip_days,

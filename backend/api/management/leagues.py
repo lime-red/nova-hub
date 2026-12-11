@@ -2,11 +2,11 @@
 
 import html
 import shutil
-from datetime import timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session, object_session
@@ -16,8 +16,10 @@ from backend.core.database import get_db
 from backend.core.scope import Scope, get_scope, runs_touching
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
+from backend.core.clock import utcnow
 from backend.schemas.league_status import LeagueStatusResponse, LeagueStatusRow
-from backend.services import audit, game_status
+from backend.schemas.turnaround import TurnaroundDay, TurnaroundResponse, TurnaroundSeries
+from backend.services import audit, game_status, turnaround
 from backend.services.games import MAX_BBS_INDEX, game_for_letter
 from backend.services.providers.immortal_barons import valid_board_key
 from backend.models.database import (
@@ -529,6 +531,57 @@ async def get_league_member_status(
     return LeagueStatusResponse(
         tracking_since=since.replace(tzinfo=timezone.utc) if since else None,
         rows=[LeagueStatusRow.of(s, restricted=not scope.sees_client(s.client.id)) for s in found])
+
+
+@router.get("/{league_id}/turnaround", response_model=TurnaroundResponse,
+            summary="League Turnaround Per Board")
+async def get_league_turnaround(
+    league_id: int,
+    measure: str = Query("journey", description="journey, cycle or pickup"),
+    days: int = Query(30, ge=1, le=365),
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
+):
+    """
+    How long each board of a BRE or FE league takes, per UTC day: the median,
+    minimum and maximum in minutes, and the number of samples.
+
+    - `journey`: an op, trade deal or attack, from its send reaching the hub to
+      its result reaching the hub, credited to the target board.
+    - `cycle`: the gap between successive Recon Updates from the board reaching
+      the hub's game: how often its maintenance runs and sends.
+    - `pickup`: how long a packet waited at the hub before its board took it.
+
+    Samples over the ceiling (14 days) are counted in `dropped`, not plotted.
+    IB reports its own round trip on the member status instead (400 here).
+
+    **Example:**
+    ```bash
+    curl "https://hub.example.com/management/api/v1/leagues/4/turnaround?measure=cycle&days=90" \\
+      -b cookies.txt
+    ```
+    """
+    scope.require_league(league_id)
+    league = db.query(League).filter(League.id == league_id).first()
+    if not league:
+        raise HTTPException(status_code=404, detail="League not found")
+    if measure not in turnaround.MEASURES:
+        raise HTTPException(status_code=400, detail=f"measure must be one of "
+                            f"{', '.join(turnaround.MEASURES)}")
+    hub = game_status.hub_index_from(get_config())
+    try:
+        found = turnaround.for_league(db, league, measure, utcnow() - timedelta(days=days), hub)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    names = {m.bbs_index: m.client.bbs_name for m in league.memberships
+             if m.is_active and m.client is not None and m.bbs_index is not None}
+    return TurnaroundResponse(
+        league_id=league.id, measure=measure, measure_label=turnaround.MEASURES[measure],
+        days=days, ceiling_minutes=turnaround.CEILING.total_seconds() / 60,
+        series=[TurnaroundSeries(
+            bbs_index=s.board, bbs_name=names.get(s.board), n=s.n, median=s.median,
+            dropped=s.dropped, days=[TurnaroundDay(**vars(d)) for d in s.days])
+            for s in found])
 
 
 @router.post("", response_model=LeagueResponse, summary="Create League")

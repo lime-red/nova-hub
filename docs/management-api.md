@@ -2798,6 +2798,61 @@ Validation Error
 
 ---
 
+### GET `/management/api/v1/leagues/{league_id}/turnaround`
+
+**League Turnaround Per Board**
+
+How long each board of a BRE or FE league takes, per UTC day: the median,
+minimum and maximum in minutes, and the number of samples.
+
+- `journey`: an op, trade deal or attack, from its send reaching the hub to
+  its result reaching the hub, credited to the target board.
+- `cycle`: the gap between successive Recon Updates from the board reaching
+  the hub's game: how often its maintenance runs and sends.
+- `pickup`: how long a packet waited at the hub before its board took it.
+
+Samples over the ceiling (14 days) are counted in `dropped`, not plotted.
+IB reports its own round trip on the member status instead (400 here).
+
+**Example:**
+```bash
+curl "https://hub.example.com/management/api/v1/leagues/4/turnaround?measure=cycle&days=90" \
+  -b cookies.txt
+```
+
+#### Parameters
+
+**league_id**
+  - Type: `integer`
+  - Location: path *(required)*
+
+**measure**
+- journey, cycle or pickup
+  - Type: `string`
+  - Location: query
+
+**days**
+  - Type: `integer`
+  - Location: query
+
+#### Responses
+
+#### 200
+
+Successful Response
+
+
+**Content-Type:** `application/json`
+
+#### 422
+
+Validation Error
+
+
+**Content-Type:** `application/json`
+
+---
+
 ### POST `/management/api/v1/leagues/{league_id}/members`
 
 **Add Member**

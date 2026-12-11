@@ -6752,6 +6752,134 @@
         "title": "TrafficJourney",
         "type": "object"
       },
+      "TurnaroundDay": {
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "median": {
+            "title": "Median",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "median",
+          "min",
+          "max",
+          "n"
+        ],
+        "title": "TurnaroundDay",
+        "type": "object"
+      },
+      "TurnaroundResponse": {
+        "description": "`measure`: journey (op/attack send to result, per target board), cycle\n(gap between a board's Recon Updates), or pickup (wait at the hub before\nthe board downloads). Values in minutes.",
+        "properties": {
+          "ceiling_minutes": {
+            "title": "Ceiling Minutes",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "league_id": {
+            "title": "League Id",
+            "type": "integer"
+          },
+          "measure": {
+            "title": "Measure",
+            "type": "string"
+          },
+          "measure_label": {
+            "title": "Measure Label",
+            "type": "string"
+          },
+          "series": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TurnaroundSeries"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "required": [
+          "league_id",
+          "measure",
+          "measure_label",
+          "days",
+          "ceiling_minutes"
+        ],
+        "title": "TurnaroundResponse",
+        "type": "object"
+      },
+      "TurnaroundSeries": {
+        "properties": {
+          "bbs_index": {
+            "title": "Bbs Index",
+            "type": "integer"
+          },
+          "bbs_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbs Name"
+          },
+          "days": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TurnaroundDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "dropped": {
+            "default": 0,
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bbs_index",
+          "n"
+        ],
+        "title": "TurnaroundSeries",
+        "type": "object"
+      },
       "TypeCount": {
         "properties": {
           "count": {
@@ -10733,6 +10861,73 @@
         "summary": "Thaw the League",
         "tags": [
           "Management API - Game Reset"
+        ]
+      }
+    },
+    "/api/v1/leagues/{league_id}/turnaround": {
+      "get": {
+        "description": "How long each board of a BRE or FE league takes, per UTC day: the median,\nminimum and maximum in minutes, and the number of samples.\n\n- `journey`: an op, trade deal or attack, from its send reaching the hub to\n  its result reaching the hub, credited to the target board.\n- `cycle`: the gap between successive Recon Updates from the board reaching\n  the hub's game: how often its maintenance runs and sends.\n- `pickup`: how long a packet waited at the hub before its board took it.\n\nSamples over the ceiling (14 days) are counted in `dropped`, not plotted.\nIB reports its own round trip on the member status instead (400 here).\n\n**Example:**\n```bash\ncurl \"https://hub.example.com/management/api/v1/leagues/4/turnaround?measure=cycle&days=90\" \\\n  -b cookies.txt\n```",
+        "operationId": "get_league_turnaround_api_v1_leagues__league_id__turnaround_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "league_id",
+            "required": true,
+            "schema": {
+              "title": "League Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "journey, cycle or pickup",
+            "in": "query",
+            "name": "measure",
+            "required": false,
+            "schema": {
+              "default": "journey",
+              "description": "journey, cycle or pickup",
+              "title": "Measure",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnaroundResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "League Turnaround Per Board",
+        "tags": [
+          "Management API - Leagues"
         ]
       }
     },

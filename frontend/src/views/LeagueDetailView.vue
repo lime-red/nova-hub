@@ -9,6 +9,7 @@ import ResetProgress from '@/components/ResetProgress.vue'
 import LeagueStatusTable from '@/components/LeagueStatusTable.vue'
 import IbHubGame from '@/components/IbHubGame.vue'
 import LeagueScores from '@/components/LeagueScores.vue'
+import LeagueTurnaround from '@/components/LeagueTurnaround.vue'
 import {
   apiError, gameResetApi, leaguesApi, type LeagueOrderKind, type LeagueStatusResponse, type ResetDetail,
   type ResetField,
@@ -723,6 +724,8 @@ async function handleDelete() {
             />
           </div>
         </div>
+
+        <LeagueTurnaround v-if="!isImmortalBarons" :league-id="leagueId" />
 
         <LeagueScores v-if="!isImmortalBarons" :league-id="leagueId" />
 

@@ -428,6 +428,35 @@ export interface SetupStarted {
   setup_id: number
 }
 
+// How long each board takes, per UTC day, in minutes (BRE, FE; #185).
+export type TurnaroundMeasure = 'journey' | 'cycle' | 'pickup'
+
+export interface TurnaroundDay {
+  date: string
+  median: number
+  min: number
+  max: number
+  n: number
+}
+
+export interface TurnaroundSeries {
+  bbs_index: number
+  bbs_name: string | null
+  n: number
+  median: number | null
+  dropped: number
+  days: TurnaroundDay[]
+}
+
+export interface TurnaroundResponse {
+  league_id: number
+  measure: TurnaroundMeasure
+  measure_label: string
+  days: number
+  ceiling_minutes: number
+  series: TurnaroundSeries[]
+}
+
 export const leaguesApi = {
   list: () =>
     api.get('/leagues'),
@@ -437,6 +466,9 @@ export const leaguesApi = {
 
   scores: (id: number) =>
     api.get<LeagueScoreFile[]>(`/leagues/${id}/scores`),
+
+  turnaround: (id: number, measure: TurnaroundMeasure, days: number) =>
+    api.get<TurnaroundResponse>(`/leagues/${id}/turnaround`, { params: { measure, days } }),
 
   get: (id: number) =>
     api.get(`/leagues/${id}`),

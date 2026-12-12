@@ -315,6 +315,84 @@ def test_out_of_date_when_its_game_is_not_the_hubs(world):
     assert s.state == "out_of_date" and s.state_detail == "v0.987, hub v0.988"
 
 
+# Prod 015F, Dec 2026 (#242): board 3 sends mail for 6 straight there.
+FE_015_ROUTES = """Routing Paths of BBS #  1
+-------------------------
+To BBS #2: 1->2
+To BBS #3: 1->3
+
+Routing Paths of BBS #  2
+-------------------------
+To BBS #1: 2->1
+To BBS #3: 2->1->3
+To BBS #6: 2->1->6
+
+Routing Paths of BBS #  3
+-------------------------
+To BBS #1: 3->1
+To BBS #2: 3->1->2
+To BBS #6: 3->6
+"""
+
+
+def test_route_paths_are_read_per_board():
+    paths = game_status.parse_route_paths(FE_015_ROUTES)
+    assert paths[2][6] == [2, 1, 6]
+    assert paths[3][6] == [3, 6]
+    assert game_status.bypasses(paths[2], 1) == []
+    assert game_status.bypasses(paths[3], 1) == ["3->6"]
+    # The hub's own routes go direct by definition.
+    assert game_status.bypasses({1: [3, 1]}, 1) == []
+
+
+def _bravo_status(w):
+    return next(r for r in game_status.for_league(w.db, w.bre, 1, w.data_dir)
+                if r.member.bbs_index == 3)
+
+
+def test_a_board_whose_routes_skip_the_hub_routes_around_it(world):
+    w = world
+    now = utcnow()
+    _listings(w, bbsinfo([(1, "Nova Hub", now, "v0.988"), (2, "Alpha", now, "v0.988"),
+                          (3, "Bravo", now, "v0.988")]), FE_015_ROUTES)
+    g = _bravo_status(w)
+    assert game_status.game_state(g, False) == ("routes_around_hub", "ROUTEINFO 3->6")
+    alpha = _status(w)
+    assert alpha.game.bypasses == [] and game_status.game_state(alpha, False)[0] == "ok"
+
+
+def test_packets_sent_straight_to_another_member_route_around_the_hub(world):
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    for name, src, dst, age in [("555B0203.001", "02", "03", dt.timedelta(days=1)),
+                                ("555B0203.002", "02", "03", dt.timedelta(hours=1)),
+                                ("555B0203.900", "02", "03", dt.timedelta(days=30)),
+                                ("555B0201.003", "02", "01", dt.timedelta(hours=1)),
+                                ("BRNODES.555", "00", "03", dt.timedelta(hours=1))]:
+        w.db.add(Packet(filename=name, league_id=w.bre.id, source_bbs_index=src,
+                        dest_bbs_index=dst, sequence_number=1, file_size=1,
+                        uploaded_at=utcnow() - age, processed_at=utcnow() - age))
+    w.db.commit()
+    s = _status(w)
+    assert s.state == "routes_around_hub"
+    assert s.state_detail == "2 packet(s) sent direct in 7 days, newest 555B0203.002"
+
+
+def test_a_league_the_hub_does_not_route_never_routes_around_it(world):
+    w = world
+    w.bre.hub_routes_mail = False
+    w.db.commit()
+    now = utcnow()
+    _listings(w, bbsinfo([(1, "Nova Hub", now, "v0.988"), (2, "Alpha", now, "v0.988"),
+                          (3, "Bravo", now, "v0.988")]), FE_015_ROUTES)
+    w.db.add(Packet(filename="555B0302.001", league_id=w.bre.id, source_bbs_index="03",
+                    dest_bbs_index="02", sequence_number=1, file_size=1, uploaded_at=now))
+    w.db.commit()
+    g = _bravo_status(w)
+    assert game_status.game_state(g, False) == ("ok", None)
+
+
 def test_ok(world):
     w = world
     _poll(w, w.bre.id)

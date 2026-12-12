@@ -2346,6 +2346,30 @@
             ],
             "title": "As Of"
           },
+          "bypasses": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Bypasses",
+            "type": "array"
+          },
+          "direct_newest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direct Newest"
+          },
+          "direct_packets": {
+            "default": 0,
+            "title": "Direct Packets",
+            "type": "integer"
+          },
           "heard": {
             "title": "Heard",
             "type": "boolean"

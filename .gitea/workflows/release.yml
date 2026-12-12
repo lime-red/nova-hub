@@ -1,0 +1,177 @@
+# A release tag (vX.Y.Z) is gated on its tests, then its frontend is built and
+# published and its notes go out.
+#
+#   gate      the tag is vX.Y.Z, on main, and backend/core/version.py and
+#             frontend/package.json both say X.Y.Z; then "tests" passed on its
+#             commit (deploy/ci/gate.py, #239). It waits while they are still
+#             running, as they are for a release commit tagged straight after
+#             the push.
+#   frontend  builds the SPA here and publishes it, so production deploys a
+#             built SPA instead of compiling one (#227). Only a gated tag gets
+#             one, and deploy.sh <tag> refuses a tag without one, so an
+#             untested tag can't reach prod.
+#   notes     tools/release.sh: CHANGELOG.md's section for the version, from
+#             the tag, as the gitea and GitHub releases (#238). Waits for the
+#             push mirror to carry the tag to GitHub.
+#
+# Why the frontend is built here: novahub-vtr has 458 MB of RAM. From v0.14.0
+# the type check (vue-tsc) alone needed more heap than that, and the deploy
+# stopped with the old dist already gone. CI has the memory, runs the same type
+# check, and builds from the tag, so what prod serves is what was checked.
+#
+# The build goes to gitea's generic package registry as
+#   nova-hub-frontend/<tag>/nova-hub-frontend.tgz         dist/ and COMMIT
+#   nova-hub-frontend/<tag>/nova-hub-frontend.tgz.sha256
+# and deploy.sh <tag> downloads and checks both before anything moves. COMMIT
+# is the commit the build came from; deploy.sh refuses a build of any other.
+# A published version is never replaced. A re-run finds it there and passes
+# only if the build it made has the same checksum.
+#
+# Dispatch with a tag to re-run for a tag pushed earlier; it goes through the
+# same gate. Restarting prod stays manual.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (vX.Y.Z), already on main"
+        required: true
+      notes:
+        description: "Publish the release notes too"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: The tag is a release on main
+        id: tag
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "not a release tag (vX.Y.Z): $TAG" >&2; exit 1 ;;
+          esac
+          git fetch -q --tags origin
+          sha=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}") || { echo "no tag $TAG" >&2; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "$TAG is not on main" >&2; exit 1; }
+          want=${TAG#v}
+          backend=$(git show "$sha:backend/core/version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')
+          frontend=$(git show "$sha:frontend/package.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')
+          [ "$backend" = "$want" ] || { echo "backend/core/version.py at $TAG says $backend" >&2; exit 1; }
+          [ "$frontend" = "$want" ] || { echo "frontend/package.json at $TAG says $frontend" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "$TAG is $sha on main, version $want"
+
+      - name: Tests passed on that commit
+        env:
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The gate as main has it, not as the tag being judged has it.
+        run: python3 deploy/ci/gate.py "${{ steps.tag.outputs.sha }}" --wait 2700
+
+  frontend:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          # The fleet's Node line (lime/ansible nodesource role).
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: frontend
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          pnpm --version
+          pnpm install --frozen-lockfile
+
+      - name: Type-check and build
+        working-directory: frontend
+        run: pnpm run build
+
+      - name: Pack
+        # Reproducible: sorted names, fixed owner, the commit's own date as
+        # every mtime, and gzip without a timestamp. The same commit packs to
+        # the same bytes, which is what lets a re-run check what is published.
+        run: |
+          case "$TAG" in v*) ;; *) echo "not a release tag: $TAG" >&2; exit 1 ;; esac
+          mkdir -p out
+          git rev-parse HEAD > frontend/COMMIT
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+              --mtime="@$(git log -1 --format=%ct)" \
+              -C frontend -cf - COMMIT dist | gzip -n -9 > out/nova-hub-frontend.tgz
+          (cd out && sha256sum nova-hub-frontend.tgz > nova-hub-frontend.tgz.sha256)
+          cat out/nova-hub-frontend.tgz.sha256
+          tar -tzf out/nova-hub-frontend.tgz | head -5
+
+      - name: Publish
+        env:
+          # A token with write:package, held as a repo secret. The job's own
+          # GITEA_TOKEN is not used for the package registry.
+          TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          BASE: ${{ github.server_url }}/api/packages/${{ github.repository_owner }}/generic/nova-hub-frontend
+        # Each file on its own, the checksum last: a run that died between the
+        # two leaves a tarball that the next run checks and keeps.
+        run: |
+          [ -n "$TOKEN" ] || { echo "secret PACKAGE_TOKEN is not set" >&2; exit 1; }
+          url="$BASE/$TAG"
+          for f in nova-hub-frontend.tgz nova-hub-frontend.tgz.sha256; do
+            code=$(curl -s -o "out/published-$f" -w '%{http_code}' \
+                   -H "Authorization: token $TOKEN" "$url/$f")
+            if [ "$code" = 200 ]; then
+              if cmp -s "out/$f" "out/published-$f"; then
+                echo "already published, identical: $url/$f"
+                continue
+              fi
+              echo "$url/$f is already published, and differs from this build" >&2
+              exit 1
+            fi
+            curl -sf -X PUT -H "Authorization: token $TOKEN" \
+                 --upload-file "out/$f" "$url/$f"
+            echo "published $url/$f"
+          done
+
+  notes:
+    needs: gate
+    if: ${{ github.event_name == 'push' || inputs.notes }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Publish the release notes
+        env:
+          # A token that may create releases on lime/nova-hub: the job's own
+          # when it can, the RELEASE_TOKEN secret otherwise.
+          GITEA_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          # Fine-grained GitHub token, lime-red/nova-hub, Contents: write.
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+        run: tools/release.sh "$TAG" --wait-for-github 900

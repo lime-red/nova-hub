@@ -471,7 +471,8 @@ def _canary_for(db: Session, other: League, hub: int) -> tuple[str, bytes]:
     """A packet of `other`'s: its newest the hub still holds, or one made up
     with its name."""
     packet = (db.query(Packet)
-              .filter(Packet.league_id == other.id, Packet.file_data.isnot(None))
+              .filter(Packet.league_id == other.id, Packet.file_data.isnot(None),
+                      Packet.source_bbs_index != "00")  # a nodelist is no packet
               .order_by(Packet.id.desc()).first())
     if packet is not None:
         return packet.filename, bytes(packet.file_data)

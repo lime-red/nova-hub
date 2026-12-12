@@ -7,6 +7,109 @@ per change; a release gathers them here.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-12
+
+### Added
+- **Timed recon request for BRE and FE leagues** (#185). It's off by default.
+  Turn it on in the league's edit form ("Ask every board for a recon on a
+  timer") and set a period: 6 hours by default, from half an hour to a week.
+  When the request is due, the hub's game runs `REQUEST`, then a processing
+  run of its own sends every board a Recon Request. Each board answers with a
+  Recon Update at its next maintenance, so BBSINFO and the Turnaround chart's
+  game cycle hear from quiet boards too. The league page shows the period and
+  when the last request went out. The time of the last request is kept in the
+  database, so restarting the hub doesn't send an extra one. Needs migration
+  `b3f9e2a71c58`.
+- **Turnaround chart on BRE and FE league pages** (#185). One line per board:
+  the daily median, in minutes, over the last 7/30/90/180 days. Pick a board
+  to see its daily min–max band. A table gives each board's median and sample
+  count. There are three measures:
+  - **Op and attack turnaround**: send at the hub to result at the hub,
+    credited to the target board.
+  - **Game cycle**: the gap between a board's Recon Updates reaching the hub's
+    game.
+  - **Pickup delay**: how long a packet waits at the hub before its board takes
+    it.
+
+  Samples over 14 days (a board that was off) are counted, not plotted. API:
+  `GET /management/api/v1/leagues/{id}/turnaround?measure=journey|cycle|pickup&days=N`.
+- **League Status flags a board that sends mail around the hub** (#242). In a
+  league the hub routes (`1 HOST ...`), a board whose route to another member
+  skips the hub now shows "Sends mail around the hub". The flag comes from the
+  hub game's ROUTEINFO (`3->6` where every other board says `2->1->6`) or from
+  packets the board sent straight to another member in the last 7 days. The
+  detail names the route and the newest such packet. member_watch logs it as
+  `Member status: ... is routes_around_hub`, which the existing log alert
+  matches. A board's own `route.cfg` or nodes file causes this; the hub still
+  delivers the mail. Prod's 015F board 3 did it from 2026-10-31 until its
+  sysop fixed the board's routing in December.
+- **Playwright UI checks** (`frontend/e2e`, `pnpm test:ui`). They log in once
+  through the API, then require every console page and every league page to
+  load without a 5xx, a console error or a bounce to the login page. The
+  credentials come from the environment (Infisical's `/ci` on novahub-hl) and
+  are never typed into the page, so a failure can't print them.
+
+### Changed
+- **A release's frontend is built by CI, and `deploy.sh <tag>` fetches it**
+  (#227). novahub-vtr's 458 MB ran out of memory type-checking the frontend
+  during the v0.14.0 deploy.
+  - A tag push builds and type-checks the frontend in CI (now the `release`
+    workflow's `frontend` job, below), then publishes it to gitea's package
+    registry as `nova-hub-frontend/<tag>`, with a SHA-256 and the commit it
+    was built from.
+  - A pinned deploy downloads and checks that build before anything moves.
+    It stops, having changed nothing, if the build is missing, fails its
+    checksum or was built from another commit.
+  - `NOVA_HUB_BUILD_FRONTEND=1` builds on the host instead. `--ref` and
+    `--here` still build locally.
+- **A release tag is gated on its tests, and its notes publish themselves**
+  (#239, #238). Pushing `vX.Y.Z` now runs a single `release` workflow, which
+  replaces `frontend-dist`:
+  - **gate**: checks the tag is on main and matches `backend/core/version.py`
+    and `frontend/package.json`, then waits for `tests / unit` and
+    `tests / frontend` to pass on its commit (`deploy/ci/gate.py`).
+  - **frontend**: builds and publishes the SPA, as before, but only once the
+    gate is open. A failing tag gets no build, and `deploy.sh` won't deploy
+    a tag without one.
+  - **notes**: `tools/release.sh` publishes the changelog section on gitea and
+    GitHub. It now uses GitHub's API with `GH_TOKEN` instead of `gh`, waits
+    for the push mirror to carry the tag, and reports each side's refusal.
+- **The hub refuses to start on a database that is behind its code** (#247).
+  The log line says to run `alembic upgrade head`. Before, code pulled
+  without its migration started normally and then returned 500s on whichever
+  pages touched the new tables. A database that is *ahead* of the code, as
+  after rolling back to an older tag, is logged as an error but the hub still
+  starts. It also refuses a database with no migration history, which nearly
+  always means `[database] path` points at the wrong place, and it refuses
+  when the check itself fails. `deploy.sh` already migrates before the
+  restart, so a normal deploy is unaffected.
+- **Passphrases are accepted** (#248). Passwords no longer need a capital, a
+  lower-case letter and a digit. As NIST SP 800-63B recommends, the rule is
+  now length: at least `[security] min_password_length` characters, 12 by
+  default, and up to bcrypt's 72 bytes. A password containing the username
+  (four letters or more) or made of fewer than five different characters is
+  still refused. The add-user form says so.
+
+### Fixed
+- **A failed frontend build no longer leaves the hub with no UI** (#227).
+  `deploy.sh` deleted `dist` before building. Every mode now readies the new
+  one beside the tree and swaps it in only once it is complete.
+- **`tools/release.sh` says why gitea refused a release** (#234). A token
+  without `write:repository`, or a bad one, used to end the script silently,
+  after the GitHub release, with no gitea release made. It now prints gitea's
+  message and the scope the token needs, and exits 1.
+- **Nodelist rows no longer hold an older nodelist** (#245). When a nodelist
+  was republished, the board's existing row kept the blob it held from before
+  nodelists were served from disk. On prod that was an old `1 HOST 2 3 4`
+  under the current file's size and checksum. Boards always downloaded the
+  right file, but anything reading the row saw the wrong one. Republishing
+  now clears the blob, and migration `c7d1e5f83a20` clears the ones already
+  there. A new league's setup no longer takes a nodelist for a canary packet.
+- **Packets uploaded during a game reset or a new league's setup are
+  processed as soon as it finishes** (#251). Before, the processing pass they
+  asked for was dropped while the reset held the lock, so they waited for
+  the next upload.
+
 ## [0.14.0] - 2026-12-07
 
 ### Changed

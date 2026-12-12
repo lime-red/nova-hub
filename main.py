@@ -58,6 +58,20 @@ async def lifespan(app: FastAPI):
     app.state.database = database
     app.state.config = config
 
+    # The hub never migrates itself; deploy.sh does. Code running on an older
+    # schema fails a page at a time, so refuse to start instead (#247).
+    from backend.core.schema_check import check as check_schema
+    try:
+        schema = check_schema(database)
+    except Exception as e:
+        logger.exception(f"Could not check the database schema: {e}")
+    else:
+        if schema.status == "behind":
+            logger.error(f"STARTUP ABORTED: {schema.message()}")
+            sys.exit(1)
+        if schema.status != "current":
+            logger.error(f"Database schema: {schema.message()}")
+
     # Note: Run migrations manually with: alembic upgrade head
     # Automatic migrations disabled to prevent startup hangs
 

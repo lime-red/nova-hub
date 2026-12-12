@@ -7,7 +7,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 
-from backend.core.schema_check import check, startup_verdict
+from backend.core.schema_check import check, stamp_head, startup_verdict
 from backend.models.database import Base
 
 REPO = Path(__file__).resolve().parent.parent
@@ -87,3 +87,13 @@ def test_a_check_that_cannot_run_is_refused(tmp_path):
     ok, why = startup_verdict(create_engine(f"sqlite:///{tmp_path / 'db'}"),
                               root=tmp_path / "no-repo-here")
     assert not ok and "could not check" in why
+
+
+def test_a_create_all_database_stamped_at_head_may_start(tmp_path):
+    # What the live rig does (tests/live/rig/hub.py) before starting a real hub.
+    from backend.models.database import Base
+    engine = create_engine(f"sqlite:///{tmp_path / 'db'}")
+    Base.metadata.create_all(bind=engine)
+    stamp_head(engine)
+    assert check(engine).status == "current"
+    assert startup_verdict(engine) == (True, None)

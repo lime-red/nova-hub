@@ -89,6 +89,10 @@ class TestHub:
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self._engine)
+        # Built from the models, so it is at head: say so, or a real server
+        # started on it (rig/ib_league.py) refuses to (#247).
+        from backend.core.schema_check import stamp_head
+        stamp_head(self._engine)
         self._session = sessionmaker(bind=self._engine)()
         return self
 

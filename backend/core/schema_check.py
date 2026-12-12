@@ -54,10 +54,24 @@ class SchemaState:
         return None
 
 
-def check(engine, root: Path = ROOT) -> SchemaState:
+def _config(root: Path) -> Config:
     cfg = Config(str(root / "alembic.ini"))
-    # Absolute, so the check works whatever the working directory.
+    # Absolute, so it works whatever the working directory.
     cfg.set_main_option("script_location", str(root / "alembic"))
+    return cfg
+
+
+def stamp_head(engine, root: Path = ROOT) -> None:
+    """Mark a database built by Base.metadata.create_all as at the code's head,
+    as `alembic stamp head` would, so a hub will start on it. For databases
+    built that way on purpose (the live rig); never for a real hub's."""
+    script = ScriptDirectory.from_config(_config(root))
+    with engine.begin() as conn:
+        MigrationContext.configure(conn).stamp(script, "head")
+
+
+def check(engine, root: Path = ROOT) -> SchemaState:
+    cfg = _config(root)
     script = ScriptDirectory.from_config(cfg)
     code = tuple(sorted(script.get_heads()))
     with engine.connect() as conn:

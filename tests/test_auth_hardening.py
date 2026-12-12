@@ -195,6 +195,31 @@ def test_a_new_password_must_fit_bcrypt(password):
         validate_password(password)
 
 
+@pytest.mark.parametrize("password", [
+    "correct horse battery staple",       # #248: a passphrase, no capitals or digits
+    "all lower case and long enough",
+    "ÉTÉ À LA MONTAGNE ENSOLEILLÉE",
+])
+def test_a_passphrase_is_accepted(password):
+    validate_password(password, "clawd")
+
+
+@pytest.mark.parametrize("password, why", [
+    ("short", "at least"),
+    ("aaaaaaaaaaaaaaaa", "repetitive"),
+    ("abababababababab", "repetitive"),
+    ("my name is clawd ok", "username"),
+    ("MY NAME IS CLAWD OK", "username"),
+])
+def test_what_is_still_refused(password, why):
+    with pytest.raises(ValueError, match=why):
+        validate_password(password, "clawd")
+
+
+def test_a_short_username_inside_a_word_is_fine():
+    validate_password("totally reasonable phrase", "al")
+
+
 def test_an_unknown_bbs_takes_as_long_as_a_wrong_secret(hub, monkeypatch):
     client = hub[0]
     checked = []

@@ -61,26 +61,38 @@ def validate_jwt_secret(secret: str) -> None:
         )
 
 
-def validate_password(password: str) -> None:
+# Fewer distinct characters than this is a pattern, not a password:
+# "aaaaaaaaaaaa", "abababababab", "121212121212".
+MIN_DISTINCT_CHARACTERS = 5
+
+
+def validate_password(password: str, username: Optional[str] = None) -> None:
     """
     Enforce password policy.  Raises ValueError with a descriptive message if policy fails.
-    Policy: minimum length from config, at least one uppercase, one lowercase, one digit.
+
+    Length, not composition, as NIST SP 800-63B has it (#248): at least
+    [security] min_password_length characters, and no demand for capitals,
+    digits or symbols, which turned away passphrases. What is refused besides
+    is cheap to guess whatever its length: the username itself, and a run of a
+    few characters repeated. bcrypt sets the upper bound.
     """
     config = get_config()
     min_len = config.security.min_password_length
     if len(password) < min_len:
-        raise ValueError(f"Password must be at least {min_len} characters long.")
-    if not any(c.isupper() for c in password):
-        raise ValueError("Password must contain at least one uppercase letter.")
-    if not any(c.islower() for c in password):
-        raise ValueError("Password must contain at least one lowercase letter.")
-    if not any(c.isdigit() for c in password):
-        raise ValueError("Password must contain at least one digit.")
+        raise ValueError(f"Password must be at least {min_len} characters long. "
+                         f"A few words make a good one.")
     # bcrypt reads at most 72 bytes and stops at a NUL; newer versions refuse both.
     if len(password.encode("utf-8")) > 72:
         raise ValueError("Password must be at most 72 bytes.")
     if "\x00" in password:
         raise ValueError("Password must not contain a NUL character.")
+    # A short name ("al") turns up inside ordinary words; from four letters on
+    # it is the first thing a guesser tries.
+    name = (username or "").strip().casefold()
+    if len(name) >= 4 and name in password.casefold():
+        raise ValueError("Password must not contain the username.")
+    if len(set(password.casefold())) < MIN_DISTINCT_CHARACTERS:
+        raise ValueError("Password is too repetitive: use more different characters.")
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:

@@ -300,6 +300,10 @@ function canDelete(user: User): boolean {
                   placeholder="Enter password"
                   required
                 />
+                <small class="text-muted">
+                  Long beats complex: a few words make a good one. Capitals,
+                  digits and symbols aren't required.
+                </small>
               </div>
               <div class="form-group">
                 <label class="checkbox-label">

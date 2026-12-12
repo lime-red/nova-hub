@@ -25,7 +25,7 @@
 # A pinned deploy is run from a copy outside the tree (~/deploy.sh): checking
 # out a new version rewrites deploy/deploy.sh under the shell reading it.
 #
-# A tag's frontend is built by CI (.gitea/workflows/frontend-dist.yml) and
+# A tag's frontend is built by CI (.gitea/workflows/release.yml, after its gate) and
 # fetched from gitea's package registry, checked before anything moves (#227):
 # novahub-vtr hasn't the memory to type-check it. --ref and --here build it
 # here, and so does a tag with NOVA_HUB_BUILD_FRONTEND=1. Either way the new
@@ -267,8 +267,10 @@ if [ "$BUILD_FRONTEND" = no ]; then
     if ! curl -sSf --max-time 300 -o "$FRONTEND_STAGE/$f" "$url/$f"; then
       echo
       echo "STOP: no frontend build for $TARGET at $url/$f"
-      echo "CI publishes one when the tag is pushed (frontend-dist). For a tag pushed"
-      echo "before that, run the workflow by hand with the tag. Or build it here,"
+      echo "CI publishes one when the tag is pushed and its tests have passed (the"
+      echo "release workflow's gate). A gate that closed means the tag failed its tests:"
+      echo "tag a fixed version. For a tag pushed before the workflow, run it by hand"
+      echo "with the tag. Or build it here,"
       echo "with the memory for it, by running again with NOVA_HUB_BUILD_FRONTEND=1."
       echo "Nothing has changed."
       exit 1

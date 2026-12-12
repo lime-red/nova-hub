@@ -31,7 +31,12 @@ The order of a release:
 1. **Release commit on main:** `tools/changelog.py release <version>`, then the
    version bump in `backend/core/version.py` and `frontend/package.json`, then
    `export_api_docs.py`.
-2. **Tag it**, once CI is green.
-3. **`tools/release.sh <tag>`**, from any checkout, at any time after. It reads
-   the notes from the tag's `CHANGELOG.md`, not the working tree's, so the
-   checkout can be on any branch or behind.
+2. **Tag it** (`vX.Y.Z`) and push the tag. It needn't wait for CI: the
+   `release` workflow's gate waits for the commit's tests, then builds the
+   frontend and runs **`tools/release.sh <tag>`**, which publishes the notes
+   on gitea and GitHub. A tag whose tests fail gets neither, and `deploy.sh`
+   won't deploy it.
+3. By hand, `tools/release.sh <tag>` is only for a tag CI missed, or with
+   `--dry-run` to preview. It reads the notes from the tag's `CHANGELOG.md`,
+   not the working tree's, so the checkout can be on any branch or behind.
+   It needs `GITEA_TOKEN` and `GH_TOKEN` (no more `gh`).

@@ -46,7 +46,7 @@ cryptography==46.0.5
     # via python-jose
 ecdsa==0.19.1
     # via python-jose
-fastapi==0.165.2
+fastapi==0.167.0
     # via nova-hub
 frozenlist==1.8.0
     # via

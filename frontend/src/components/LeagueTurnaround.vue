@@ -88,6 +88,37 @@ function fmt(mins: number | null | undefined): string {
   return `${(mins / 1440).toFixed(1)} days`
 }
 
+// One unit for the whole y-axis, picked from the tallest value plotted, with
+// round steps in that unit: mixing units on one axis (min, h and days) reads
+// as a different scale on every line.
+const UNITS = [
+  { div: 1, name: 'min', upTo: 90 },
+  { div: 60, name: 'h', upTo: 48 * 60 },
+  { div: 1440, name: 'days', upTo: Infinity },
+]
+
+function niceStep(raw: number): number {
+  const p = 10 ** Math.floor(Math.log10(raw))
+  const f = raw / p
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p
+}
+
+const yAxis = computed(() => {
+  let top = 0
+  for (const s of shown.value) {
+    for (const d of s.days) top = Math.max(top, board.value !== null ? d.max : d.median)
+  }
+  const unit = UNITS.find((u) => top < u.upTo) ?? UNITS[UNITS.length - 1]
+  const step = niceStep(Math.max(top / unit.div, 1e-6) / 5) * unit.div
+  return { unit, step }
+})
+
+// A day with no sample either side has no line to sit on: give it a dot, or
+// it does not show at all.
+function radii(values: (number | null)[]): number[] {
+  return values.map((v, i) => (v != null && values[i - 1] == null && values[i + 1] == null ? 3 : 0))
+}
+
 // Every UTC day of the window, so a day with no samples is a gap, not a joined line.
 const labels = computed(() => {
   const out: string[] = []
@@ -123,11 +154,12 @@ const chartData = computed(() => {
         borderWidth: 0, pointRadius: 0, pointHitRadius: 0, fill: false, spanGaps: false, band: true,
       })
     }
+    const medians = labels.value.map((l) => at.get(l)?.median ?? null)
     datasets.push({
       label: boardLabel(s),
-      data: labels.value.map((l) => at.get(l)?.median ?? null),
+      data: medians,
       borderColor: c, backgroundColor: c, borderWidth: 2,
-      pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8,
+      pointRadius: radii(medians), pointHoverRadius: 4, pointHitRadius: 8,
       pointHoverBorderColor: '#ffffff', pointHoverBorderWidth: 2,
       spanGaps: false, tension: 0, board: s,
     })
@@ -176,7 +208,11 @@ const chartOptions = computed(() => ({
       beginAtZero: true,
       grid: { color: '#eef0f3' },
       border: { display: false },
-      ticks: { color: '#6b7280', maxTicksLimit: 6, callback: (v: number | string) => fmt(Number(v)) },
+      ticks: {
+        color: '#6b7280', stepSize: yAxis.value.step,
+        callback: (v: number | string) =>
+          `${+(Number(v) / yAxis.value.unit.div).toFixed(2)} ${yAxis.value.unit.name}`,
+      },
     },
   },
 }))

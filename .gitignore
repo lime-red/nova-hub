@@ -13,6 +13,10 @@ labs.sh
 dosemu_configs/bre.conf
 node_modules/
 frontend/dist/
+# Playwright: the saved login session, results and report
+frontend/e2e/.auth/
+frontend/test-results/
+frontend/playwright-report/
 # Incremental typecheck caches. They are rewritten by every `pnpm run build`,
 # which would leave a freshly deployed tree dirty and trip the deploy guard.
 *.tsbuildinfo

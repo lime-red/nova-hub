@@ -12,8 +12,13 @@ page (`no such table: processing_run_leagues`).
   rolling back to an older tag. Logged as an error, but the hub starts: the
   older code usually works on the newer schema, and a rollback must not be
   locked out.
-- **unversioned**: no alembic_version table, a database made by create_all
-  (tests, a hand-made one). Logged, and the hub starts.
+- **unversioned**: no alembic_version table. The hub never creates its own
+  tables (migrations do, and reset_database.py stamps what it makes), so this
+  is nearly always [database] path pointing somewhere new, where SQLite has
+  just made an empty file. The hub refuses to start.
+
+If the check itself fails (an unreadable database, the migrations missing),
+the hub refuses to start too: it could not serve from either.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,7 +47,10 @@ class SchemaState:
             return (f"the database is at revision {db}, which this code does not know "
                     f"(its head is {code}); it was migrated by newer code")
         if self.status == "unversioned":
-            return "the database has no alembic_version table, so its schema can't be checked"
+            return ("the database has no alembic_version table: check [database] path "
+                    "(SQLite makes an empty file at a wrong one). A database built some "
+                    "other way that really is at head can be marked so with "
+                    "`.venv/bin/alembic stamp head`")
         return None
 
 
@@ -63,3 +71,16 @@ def check(engine, root: Path = ROOT) -> SchemaState:
     if all(r in known for r in database):
         return SchemaState("behind", database, code)
     return SchemaState("ahead", database, code)
+
+
+def startup_verdict(engine, root: Path = ROOT) -> Tuple[bool, Optional[str]]:
+    """(may the hub start, what to log). Fails closed: only a database at
+    the code's head, or ahead of it, may start."""
+    try:
+        state = check(engine, root)
+    except Exception as e:
+        return False, f"could not check the database schema: {e!r}"
+    if state.status in ("behind", "unversioned"):
+        return False, state.message()
+    return True, state.message()
+

@@ -7,7 +7,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 
-from backend.core.schema_check import check
+from backend.core.schema_check import check, startup_verdict
 from backend.models.database import Base
 
 REPO = Path(__file__).resolve().parent.parent
@@ -53,3 +53,37 @@ def test_the_check_does_not_depend_on_the_working_directory(tmp_path, monkeypatc
     _upgrade(tmp_path / "db", "head", monkeypatch)
     monkeypatch.chdir(tmp_path)
     assert check(create_engine(f"sqlite:///{tmp_path / 'db'}")).status == "current"
+
+
+# ── what startup does with it ─────────────────────────────────────────────
+def test_current_starts_quietly(tmp_path, monkeypatch):
+    _upgrade(tmp_path / "db", "head", monkeypatch)
+    assert startup_verdict(create_engine(f"sqlite:///{tmp_path / 'db'}")) == (True, None)
+
+
+def test_behind_is_refused(tmp_path, monkeypatch):
+    cfg = _upgrade(tmp_path / "db", "head", monkeypatch)
+    command.downgrade(cfg, "-1")
+    ok, why = startup_verdict(create_engine(f"sqlite:///{tmp_path / 'db'}"))
+    assert not ok and "alembic upgrade head" in why
+
+
+def test_ahead_starts_with_an_error_logged(tmp_path, monkeypatch):
+    _upgrade(tmp_path / "db", "head", monkeypatch)
+    engine = create_engine(f"sqlite:///{tmp_path / 'db'}")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = 'f00dfeedbeef'"))
+    ok, why = startup_verdict(engine)
+    assert ok and "does not know" in why
+
+
+def test_a_wrong_database_path_is_refused(tmp_path):
+    # SQLite makes an empty file at a path that isn't there.
+    ok, why = startup_verdict(create_engine(f"sqlite:///{tmp_path / 'typo.db'}"))
+    assert not ok and "[database] path" in why
+
+
+def test_a_check_that_cannot_run_is_refused(tmp_path):
+    ok, why = startup_verdict(create_engine(f"sqlite:///{tmp_path / 'db'}"),
+                              root=tmp_path / "no-repo-here")
+    assert not ok and "could not check" in why

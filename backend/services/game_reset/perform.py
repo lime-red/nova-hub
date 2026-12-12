@@ -494,8 +494,14 @@ async def _take_lock(wait: float) -> bool:
 
 
 def _release_lock():
-    from backend.services.processing_service import _processing_lock
-    _processing_lock.release()
+    """Release the processing lock, and start the pass an upload asked for
+    while it was held (#251). That upload's trigger_processing() found the
+    lock taken, set _rerun and ended; only a running batch acts on _rerun, and
+    none was running, so its packets waited for the next upload."""
+    from backend.services import processing_service
+    processing_service._processing_lock.release()
+    if processing_service._rerun:
+        processing_service.trigger_processing()
 
 
 def _keep_as_draft(db: Session, reset: GameReset):

@@ -41,7 +41,9 @@ GAMES = ("B", "F")
 LOOKBACK = timedelta(days=14)
 # A journey or gap longer than this is not a turnaround but a board that was
 # off; it would flatten every other line on the chart. Counted, not plotted.
-CEILING = timedelta(days=14)
+# Normal turnaround is minutes to a day, so 3 days leaves room for a slow
+# weekend (lime, 2026-12-12; it was 14).
+CEILING = timedelta(days=3)
 
 Sample = Tuple[int, datetime, float]          # board, when it ended, minutes
 
@@ -95,8 +97,9 @@ def cycle_samples(db: Session, league: League, since: datetime, hub: int) -> Lis
                     ProcessingRunItem.direction == "in",
                     ProcessingRunItem.dst_node == hub,
                     ProcessingRunItem.src_node != hub,
-                    # One earlier, so the first gap in the window has a start.
-                    ProcessingRunItem.occurred_at >= since - CEILING)
+                    # Earlier ones too, so the first gap in the window has a
+                    # start, even one long enough to count as dropped.
+                    ProcessingRunItem.occurred_at >= since - LOOKBACK)
             .distinct().order_by(ProcessingRunItem.src_node, ProcessingRunItem.occurred_at))
     out: List[Sample] = []
     last: Dict[int, datetime] = {}

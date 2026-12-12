@@ -81,6 +81,12 @@ function boardLabel(s: TurnaroundSeries): string {
   return s.bbs_name ? `${idx} ${s.bbs_name}` : `BBS ${idx}`
 }
 
+// The table's ">3 days" heading: whole days, not fmt's "3.0 days".
+const ceilingLabel = computed(() => {
+  const d = (data.value?.ceiling_minutes ?? 0) / 1440
+  return `${Number.isInteger(d) ? d : d.toFixed(1)} ${d === 1 ? 'day' : 'days'}`
+})
+
 function fmt(mins: number | null | undefined): string {
   if (mins == null) return '-'
   if (mins < 90) return `${mins < 10 ? mins.toFixed(1) : Math.round(mins)} min`
@@ -254,7 +260,7 @@ const empty = computed(() => data.value !== null && !data.value.series.some((s) 
         <table class="table turnaround-table">
           <thead>
             <tr><th>Board</th><th>Median</th><th>Samples</th><th>Days with samples</th>
-              <th title="Over the ceiling, so not plotted: a board that was off rather than slow">Over {{ fmt(data.ceiling_minutes) }}</th></tr>
+              <th title="Samples longer than this are counted here, not plotted: a board that was off rather than slow">&gt;{{ ceilingLabel }}</th></tr>
           </thead>
           <tbody>
             <tr v-for="s in data.series" :key="s.bbs_index">

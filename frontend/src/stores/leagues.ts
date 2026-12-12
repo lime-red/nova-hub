@@ -11,6 +11,9 @@ export interface League {
   description?: string
   hub_fidonet_address?: string
   hub_routes_mail?: boolean
+  recon_request?: boolean
+  recon_request_minutes?: number
+  recon_requested_at?: string | null
   is_active: boolean
   member_count: number
 }
@@ -58,6 +61,9 @@ export interface LeagueDetail {
   description?: string
   hub_fidonet_address?: string
   hub_routes_mail?: boolean
+  recon_request?: boolean
+  recon_request_minutes?: number
+  recon_requested_at?: string | null
   dosemu_path?: string
   game_executable?: string
   is_active: boolean
@@ -163,6 +169,8 @@ export const useLeaguesStore = defineStore('leagues', () => {
     description?: string
     hub_fidonet_address?: string
     hub_routes_mail?: boolean
+    recon_request?: boolean
+    recon_request_minutes?: number
     is_active?: boolean
   }): Promise<boolean> {
     loading.value = true

@@ -32,6 +32,9 @@ const editName = ref('')
 const editDescription = ref('')
 const editHubFidonet = ref('')
 const editHubRoutesMail = ref(true)
+// BRE and FE: the hub's game asks every board for a Recon Update on a timer.
+const editReconRequest = ref(false)
+const editReconHours = ref(6)
 const deleteConfirmInput = ref('')
 const selectedClientId = ref<number | null>(null)
 const newBbsIndex = ref('')
@@ -44,6 +47,21 @@ const editMemberFtnAddressId = ref<number | null>(null)
 const editMemberBoardKey = ref('')
 // Immortal Barons: no FTN address needed, and each board has a signing key
 const isImmortalBarons = computed(() => leaguesStore.currentLeague?.game_type === 'I')
+
+function hoursLabel(minutes: number): string {
+  const h = minutes / 60
+  return Number.isInteger(h) ? `${h} h` : `${minutes} min`
+}
+
+// "Every 6 h, last 12/12/2026, 02:00:00", or "Off".
+const reconRequestLine = computed(() => {
+  const league = leaguesStore.currentLeague
+  if (!league?.recon_request) return 'Off'
+  const every = `Every ${hoursLabel(league.recon_request_minutes ?? 360)}`
+  return league.recon_requested_at
+    ? `${every}, last ${new Date(league.recon_requested_at).toLocaleString()}`
+    : `${every}, not sent yet`
+})
 const historyKey = ref(0) // bumped when the Coordinator card starts or finishes an order
 const boardKeyValid = computed(() => /^[0-9a-fA-F]{64}$/.test(editMemberBoardKey.value.trim()) || editMemberBoardKey.value.trim() === '')
 
@@ -180,6 +198,8 @@ function openEditModal() {
     editDescription.value = leaguesStore.currentLeague.description || ''
     editHubFidonet.value = leaguesStore.currentLeague.hub_fidonet_address || ''
     editHubRoutesMail.value = leaguesStore.currentLeague.hub_routes_mail !== false
+    editReconRequest.value = leaguesStore.currentLeague.recon_request === true
+    editReconHours.value = (leaguesStore.currentLeague.recon_request_minutes ?? 360) / 60
     leaguesStore.clearError()
     showEditModal.value = true
   }
@@ -190,7 +210,11 @@ async function handleEdit() {
     name: editName.value,
     description: editDescription.value,
     hub_fidonet_address: editHubFidonet.value,
-    hub_routes_mail: editHubRoutesMail.value
+    hub_routes_mail: editHubRoutesMail.value,
+    ...(isImmortalBarons.value ? {} : {
+      recon_request: editReconRequest.value,
+      recon_request_minutes: Math.round(editReconHours.value * 60),
+    }),
   })
   if (success) {
     showEditModal.value = false
@@ -441,6 +465,10 @@ async function handleDelete() {
                 <div class="info-item">
                   <dt>Hub Routes Mail</dt>
                   <dd class="font-mono">{{ hubEntryLine }}</dd>
+                </div>
+                <div v-if="!isImmortalBarons" class="info-item">
+                  <dt>Recon Request</dt>
+                  <dd>{{ reconRequestLine }}</dd>
                 </div>
                 <div class="info-item">
                   <dt>Nodelist</dt>
@@ -805,6 +833,30 @@ async function handleDelete() {
                   expect the other form.
                 </small>
               </div>
+              <div v-if="!isImmortalBarons" class="form-group">
+                <label class="checkbox-label">
+                  <input v-model="editReconRequest" type="checkbox" />
+                  <span>Ask every board for a recon on a timer</span>
+                </label>
+                <div v-if="editReconRequest" class="recon-every">
+                  <label for="editReconHours">Every</label>
+                  <input
+                    id="editReconHours"
+                    v-model.number="editReconHours"
+                    type="number"
+                    min="0.5"
+                    max="168"
+                    step="0.5"
+                  />
+                  <span>hours</span>
+                </div>
+                <small class="form-hint">
+                  The hub's game runs <code>REQUEST</code>, then a processing run
+                  that sends every board a Recon Request. Each board answers
+                  with a Recon Update at its next maintenance, so a quiet board
+                  shows up as alive. Half an hour to a week; 6 hours by default.
+                </small>
+              </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" @click="showEditModal = false">
@@ -1069,6 +1121,17 @@ async function handleDelete() {
 </template>
 
 <style scoped>
+.recon-every {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.25rem;
+}
+
+.recon-every input {
+  width: 6rem;
+}
+
 .under-way {
   margin-left: 0.5rem;
 }

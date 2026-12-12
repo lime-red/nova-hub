@@ -497,6 +497,8 @@ export const leaguesApi = {
     game_executable?: string
     hub_fidonet_address?: string
     hub_routes_mail?: boolean
+    recon_request?: boolean
+    recon_request_minutes?: number
     is_active?: boolean
   }) =>
     api.put(`/leagues/${id}`, data),

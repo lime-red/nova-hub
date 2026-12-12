@@ -87,6 +87,9 @@ DOS_COMMANDS = {
     "routeinfo": "ROUTEINFO",
     "bbsinfo": "BBSINFO",
     "reset": "RESET",
+    # Queues a Recon Request (with a Recon Update and Config Update) for every
+    # board; writes nothing itself. The next PLANETARY sends it (#185).
+    "request": "REQUEST",
 }
 # The game's own "I finished" line. dosemu can exit 0 having run nothing at
 # all, so a processing run whose transcript lacks it is recorded as failed.

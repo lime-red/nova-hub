@@ -2583,6 +2583,9 @@ Update a league (admin only)
   (optional). Nodelist generation is blocked until this is set.
 - `hub_routes_mail`: whether the hub's nodelist entry carries the game's
   HOST routing directive (optional).
+- `recon_request`: BRE and FE only: whether the hub's game asks every board
+  for a Recon Update on a timer (optional).
+- `recon_request_minutes`: how often, 30 to 10080 (optional).
 - `is_active`: New active status (optional)
 
 **Returns:** Updated league

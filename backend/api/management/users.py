@@ -100,7 +100,7 @@ async def create_user(
 
     # Enforce password policy
     try:
-        validate_password(request.password)
+        validate_password(request.password, request.username)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -175,7 +175,7 @@ async def update_user(
 
     if request.password:
         try:
-            validate_password(request.password)
+            validate_password(request.password, request.username or user.username)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         user.hashed_password = get_password_hash(request.password)

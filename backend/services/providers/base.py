@@ -164,6 +164,9 @@ def publish_nodelist(db, data_dir, league: League, game, path: Path) -> int:
         if existing:
             existing.file_size = file_size
             existing.checksum = checksum
+            # The file is served from disk. A blob left from before that is an
+            # older nodelist that contradicts this row's size and checksum (#245).
+            existing.file_data = None
             existing.uploaded_at = utcnow()
             existing.processed_at = utcnow()
             existing.is_processed = True

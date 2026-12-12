@@ -24,6 +24,12 @@ def test_series_is_a_median_min_max_per_board_per_day():
     assert s3.days[0].date == "2026-12-02"
 
 
+def test_the_ceiling_is_three_days():
+    three = 3 * 24 * 60.0
+    (s,) = turnaround.series([(2, DAY, three), (2, DAY, three + 1)])
+    assert (s.n, s.dropped) == (1, 1)
+
+
 def _item(w, at, src, dst=1, kind="Recon Update", direction="in"):
     run = ProcessingRun(status="completed", started_at=at)
     w.db.add(run)
@@ -43,6 +49,18 @@ def test_cycle_is_the_gap_between_a_boards_recon_updates_at_the_hub(world):
     samples = turnaround.cycle_samples(w.db, w.bre, DAY - dt.timedelta(days=1), 1)
     assert sorted(samples) == [(2, DAY + dt.timedelta(hours=6), 360.0),
                                (2, DAY + dt.timedelta(hours=18), 720.0)]
+
+
+def test_a_cycle_gap_that_began_before_the_window_is_still_found(world):
+    # Off for 5 days: over the ceiling, so it must reach series() to be counted
+    # as dropped, even though its start is before since - CEILING.
+    w = world
+    _item(w, DAY - dt.timedelta(days=5), 2)
+    _item(w, DAY + dt.timedelta(hours=1), 2)
+    w.db.commit()
+    samples = turnaround.cycle_samples(w.db, w.bre, DAY, 1)
+    assert [(b, round(m / 1440, 2)) for b, _, m in samples] == [(2, 5.04)]
+    assert turnaround.series(samples)[0].dropped == 1
 
 
 def test_pickup_is_the_wait_at_the_hub_before_the_board_took_it(world):

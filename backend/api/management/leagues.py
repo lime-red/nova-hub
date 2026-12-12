@@ -560,7 +560,7 @@ async def get_league_turnaround(
       the hub's game: how often its maintenance runs and sends.
     - `pickup`: how long a packet waited at the hub before its board took it.
 
-    Samples over the ceiling (14 days) are counted in `dropped`, not plotted.
+    Samples over the ceiling (3 days) are counted in `dropped`, not plotted.
     IB reports its own round trip on the member status instead (400 here).
 
     **Example:**

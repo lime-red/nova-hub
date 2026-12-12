@@ -66,7 +66,6 @@ def due_leagues(db: Session, config: dict, now: datetime) -> List[League]:
 
 async def run_due(db: Session, config: dict) -> List[str]:
     """Send every due league its request. Returns the leagues asked, by full id."""
-    from backend.services import processing_service
     from backend.services.game_reset.perform import _release_lock, _take_lock
     from backend.services.processing_service import ProcessingService
 
@@ -102,8 +101,6 @@ async def run_due(db: Session, config: dict) -> List[str]:
                              + (f" (run {run.id}: {run.error_message})" if run else "")
                              + "; the next run that works sends it")
     finally:
+        # Also starts any pass an upload queued meanwhile.
         _release_lock()
-    # An upload while the lock was held queued a pass that nothing would start.
-    if processing_service._rerun:
-        processing_service.trigger_processing()
     return [l.full_id for l in asked]

@@ -80,6 +80,10 @@ class DosemuRunner:
         """Run the league's BBSINFO command in Dosemu."""
         return await self._run_dosemu_command(install, "bbsinfo")
 
+    async def run_request_command(self, install) -> dict:
+        """Run the league's REQUEST command in Dosemu (recon_request.py)."""
+        return await self._run_dosemu_command(install, "request")
+
     async def _run_dosemu_command(self, install, what: str) -> dict:
         """
         Internal method to run one of the game's DOS commands in Dosemu

@@ -336,6 +336,14 @@ class League(Base):
     # convention and uses a bare index.
     hub_routes_mail = Column(Boolean, default=True)
 
+    # BRE and FE: the hub's game runs REQUEST every recon_request_minutes, so
+    # every board sends a fresh Recon Update (#185). recon_requested_at is the
+    # last one, kept here so a restart does not send another early. See
+    # backend/services/recon_request.py.
+    recon_request = Column(Boolean, nullable=False, default=False, server_default="0")
+    recon_request_minutes = Column(Integer, nullable=False, default=360, server_default="360")
+    recon_requested_at = Column(DateTime, nullable=True)
+
     # Relationships
     packets = relationship("Packet", back_populates="league")
     processing_runs = relationship("ProcessingRun", back_populates="league")

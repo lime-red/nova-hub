@@ -3610,6 +3610,27 @@
               }
             ]
           },
+          "recon_request": {
+            "default": false,
+            "title": "Recon Request",
+            "type": "boolean"
+          },
+          "recon_request_minutes": {
+            "default": 360,
+            "title": "Recon Request Minutes",
+            "type": "integer"
+          },
+          "recon_requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Requested At"
+          },
           "stats": {
             "$ref": "#/components/schemas/LeagueStats"
           }
@@ -3923,6 +3944,27 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "recon_request": {
+            "default": false,
+            "title": "Recon Request",
+            "type": "boolean"
+          },
+          "recon_request_minutes": {
+            "default": 360,
+            "title": "Recon Request Minutes",
+            "type": "integer"
+          },
+          "recon_requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Requested At"
           }
         },
         "required": [
@@ -4381,6 +4423,30 @@
               }
             ],
             "title": "Name"
+          },
+          "recon_request": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Request"
+          },
+          "recon_request_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Request Minutes"
           }
         },
         "title": "LeagueUpdate",
@@ -9912,7 +9978,7 @@
         ]
       },
       "put": {
-        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
+        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `recon_request`: BRE and FE only: whether the hub's game asks every board\n  for a Recon Update on a timer (optional).\n- `recon_request_minutes`: how often, 30 to 10080 (optional).\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
         "operationId": "update_league_api_v1_leagues__league_id__put",
         "parameters": [
           {

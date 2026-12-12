@@ -19,7 +19,7 @@ from backend.logging_config import get_logger
 from backend.core.clock import utcnow
 from backend.schemas.league_status import LeagueStatusResponse, LeagueStatusRow
 from backend.schemas.turnaround import TurnaroundDay, TurnaroundResponse, TurnaroundSeries
-from backend.services import audit, game_status, turnaround
+from backend.services import audit, game_status, recon_request, turnaround
 from backend.services.games import MAX_BBS_INDEX, game_for_letter
 from backend.services.providers.immortal_barons import valid_board_key
 from backend.models.database import (
@@ -104,12 +104,19 @@ async def list_leagues(
                 description=league.description,
                 hub_fidonet_address=league.hub_fidonet_address,
                 hub_routes_mail=league.hub_routes_mail,
+                **_recon_fields(league),
                 is_active=league.is_active,
                 member_count=member_count,
             )
         )
 
     return league_list
+
+
+def _recon_fields(league: League) -> dict:
+    return {"recon_request": bool(league.recon_request),
+            "recon_request_minutes": league.recon_request_minutes or recon_request.DEFAULT_MINUTES,
+            "recon_requested_at": league.recon_requested_at}
 
 
 @router.get("/new", response_model=NewLeagueForm, summary="New League's Form")
@@ -322,6 +329,7 @@ async def get_league(
         description=league.description,
         hub_fidonet_address=league.hub_fidonet_address,
         hub_routes_mail=league.hub_routes_mail,
+        **_recon_fields(league),
         dosemu_path=league.dosemu_path if scope.is_admin else None,
         game_executable=league.game_executable if scope.is_admin else None,
         is_active=league.is_active,
@@ -661,6 +669,7 @@ async def create_league(
         description=league.description,
         hub_fidonet_address=league.hub_fidonet_address,
         hub_routes_mail=league.hub_routes_mail,
+        **_recon_fields(league),
         is_active=league.is_active,
         member_count=0,
     )
@@ -689,6 +698,9 @@ async def update_league(
       (optional). Nodelist generation is blocked until this is set.
     - `hub_routes_mail`: whether the hub's nodelist entry carries the game's
       HOST routing directive (optional).
+    - `recon_request`: BRE and FE only: whether the hub's game asks every board
+      for a Recon Update on a timer (optional).
+    - `recon_request_minutes`: how often, 30 to 10080 (optional).
     - `is_active`: New active status (optional)
 
     **Returns:** Updated league
@@ -706,7 +718,8 @@ async def update_league(
         raise HTTPException(status_code=404, detail="League not found")
 
     before = {f: getattr(league, f) for f in
-              ("name", "description", "hub_fidonet_address", "hub_routes_mail", "is_active")}
+              ("name", "description", "hub_fidonet_address", "hub_routes_mail", "is_active",
+               "recon_request", "recon_request_minutes")}
     if request.name is not None:
         league.name = request.name
     if request.description is not None:
@@ -720,6 +733,14 @@ async def update_league(
         league.hub_fidonet_address = request.hub_fidonet_address or None
     if request.hub_routes_mail is not None:
         league.hub_routes_mail = request.hub_routes_mail
+    if request.recon_request:
+        if league.game_type not in recon_request.GAMES:
+            raise HTTPException(status_code=400,
+                                detail="A timed recon request is for BRE and FE leagues only")
+    if request.recon_request is not None:
+        league.recon_request = request.recon_request
+    if request.recon_request_minutes is not None:
+        league.recon_request_minutes = request.recon_request_minutes
     if request.is_active is not None:
         if request.is_active and not league.is_active:
             _check_can_enable(league)
@@ -755,6 +776,7 @@ async def update_league(
         description=league.description,
         hub_fidonet_address=league.hub_fidonet_address,
         hub_routes_mail=league.hub_routes_mail,
+        **_recon_fields(league),
         is_active=league.is_active,
         member_count=member_count,
     )

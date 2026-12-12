@@ -4,7 +4,9 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.schemas.packets import UtcDateTime
 from backend.services.games import GAME_LETTERS
+from backend.services.recon_request import MAX_MINUTES, MIN_MINUTES
 
 
 class LeagueCreate(BaseModel):
@@ -42,6 +44,9 @@ class LeagueUpdate(BaseModel):
     game_executable: Optional[str] = None
     hub_fidonet_address: Optional[str] = None
     hub_routes_mail: Optional[bool] = None
+    # BRE and FE: the hub's game asks every board for a Recon Update on a timer.
+    recon_request: Optional[bool] = None
+    recon_request_minutes: Optional[int] = Field(default=None, ge=MIN_MINUTES, le=MAX_MINUTES)
     is_active: Optional[bool] = None
 
     @field_validator("name")
@@ -67,6 +72,9 @@ class LeagueResponse(BaseModel):
     description: Optional[str] = None
     hub_fidonet_address: Optional[str] = None
     hub_routes_mail: Optional[bool] = None
+    recon_request: bool = False
+    recon_request_minutes: int = 360
+    recon_requested_at: Optional[UtcDateTime] = None  # the last one sent
     is_active: bool
     member_count: int = 0
 
@@ -179,6 +187,9 @@ class LeagueDetailResponse(BaseModel):
     description: Optional[str] = None
     hub_fidonet_address: Optional[str] = None
     hub_routes_mail: Optional[bool] = None
+    recon_request: bool = False
+    recon_request_minutes: int = 360
+    recon_requested_at: Optional[UtcDateTime] = None  # the last one sent
     dosemu_path: Optional[str] = None
     game_executable: Optional[str] = None
     is_active: bool

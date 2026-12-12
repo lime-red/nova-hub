@@ -122,6 +122,10 @@ export interface GameView {
   hub_version: string | null
   routing_missing: boolean | null
   line: string | null
+  // BRE, FE: routes that skip the hub, and packets sent straight to another member
+  bypasses?: string[]
+  direct_packets?: number
+  direct_newest?: string | null
   // Immortal Barons only
   ruleset?: string | null
   league_ruleset?: string | null
@@ -137,7 +141,8 @@ export interface GameView {
 
 export type LeagueState =
   | 'not_polling' | 'offline' | 'stopped_polling' | 'backlog'
-  | 'held' | 'below_min' | 'game_silent' | 'other_rules' | 'out_of_date' | 'ok' | 'not_member'
+  | 'held' | 'below_min' | 'game_silent' | 'routes_around_hub' | 'other_rules' | 'out_of_date'
+  | 'ok' | 'not_member'
 
 // One BBS in one league. `restricted`: a sysop's view of a BBS they do not
 // own, which carries the game's view only.

@@ -47,6 +47,7 @@ const STATE_BADGE: Record<string, string> = {
   out_of_date: 'badge-info',
   other_rules: 'badge-warning',
   game_silent: 'badge-warning',
+  routes_around_hub: 'badge-warning',
   backlog: 'badge-warning',
   not_member: 'badge-info',
 }
@@ -70,6 +71,9 @@ function gameTitle(r: LeagueStatusRow): string {
   if (g.last_heard) lines.push(`Last heard ${at(g.last_heard)}`)
   if (g.as_of) lines.push(`As of ${at(g.as_of)}`)
   if (g.routing_missing) lines.push('ROUTEINFO: information missing')
+  if (g.bypasses?.length) lines.push(`ROUTEINFO: routes around the hub ${g.bypasses.join(', ')}`)
+  if (g.direct_packets) lines.push(`${g.direct_packets} packet(s) sent straight to another member this week`
+    + (g.direct_newest ? `, newest ${g.direct_newest}` : ''))
   if (g.last_accepted) lines.push(`Hub last accepted a packet from it ${at(g.last_accepted)}`)
   if (g.ruleset) lines.push(`Plays rules ${g.ruleset}` + (g.league_ruleset ? `, league ${g.league_ruleset}` : ''))
   if (g.min_version) lines.push(`League requires v${g.min_version}`)

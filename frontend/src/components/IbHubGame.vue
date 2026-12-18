@@ -39,6 +39,9 @@ async function load() {
 
 const matches = computed(() => typed.value.trim().toUpperCase() === props.fullId.toUpperCase())
 const members = computed(() => (state.value?.boards ?? []).filter((b) => b.bbs_index !== null))
+// Boards updated before the hub's game: it holds their packets until it catches up.
+const ahead = computed(() => members.value.filter((b) => b.ahead_of_hub))
+const behind = computed(() => members.value.filter((b) => b.behind_hub))
 
 function hex(i: number | null): string {
   return i === null ? '-' : i.toString(16).toUpperCase().padStart(2, '0')
@@ -139,6 +142,13 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <div title="Every board's packets state the fingerprint of the rules they play by">
             <dt>League rules</dt><dd class="font-mono">{{ state.ruleset || '-' }}</dd></div>
           <div><dt>Minimum version</dt><dd>{{ state.min_board_version || 'none' }}</dd></div>
+          <div title="The hub's own copy of the game, the Coordinator: update it first">
+            <dt>Hub's game</dt>
+            <dd>
+              <span class="font-mono">{{ state.hub_version || '-' }}</span>
+              <span v-if="state.hub_protocol" class="text-muted small">(protocol {{ state.hub_protocol }})</span>
+            </dd>
+          </div>
         </dl>
 
         <!-- The freeze -->
@@ -152,8 +162,21 @@ onBeforeUnmount(() => window.clearInterval(timer))
                 <strong>{{ state.quiet }} of {{ members.length }}</strong> boards have reported.
                 A frozen board reports when it last applied real traffic, and reports again when
                 that changes or when it is updated, so its version below is what it runs now.
-                Thaw once every board has reported, none has applied anything for a while, and
-                all are on the new version.
+              </div>
+              <ol class="small steps">
+                <li>Update the hub's game first (<code>game_image.py set {{ fullId }} &lt;image&gt;</code>).
+                  A board updated before it has its packets held here until the hub's game catches up.</li>
+                <li>Then update each board.</li>
+                <li>Thaw once every board has reported, none has applied anything for a while, and
+                  all run the hub's version.</li>
+              </ol>
+              <div v-if="ahead.length" class="alert alert-warning small mt-2">
+                <strong>{{ ahead.map((b) => b.name).join(', ') }}</strong>
+                {{ ahead.length === 1 ? 'is' : 'are' }} ahead of the hub's game: its packets speak a
+                newer protocol, so the hub holds them. Update the hub's game; its next run applies them.
+              </div>
+              <div v-else-if="behind.length" class="small mt-2 text-muted">
+                Still to update: {{ behind.map((b) => b.name).join(', ') }}.
               </div>
             </template>
             <template v-else>
@@ -162,7 +185,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
               <div class="small mt-2 text-muted">
                 Freeze the league before an update every board must make together, such as a new
                 packet protocol: play stops everywhere, the packets already in flight land, and
-                each board reports to the hub when it has gone quiet.
+                each board reports to the hub when it has gone quiet. Then update the hub's game
+                first, and the boards after it.
               </div>
             </template>
           </div>
@@ -225,7 +249,15 @@ onBeforeUnmount(() => window.clearInterval(timer))
                 <td>{{ b.name }}</td>
                 <td>
                   <span class="font-mono">{{ b.version || '-' }}</span>
+                  <span v-if="b.held_version && b.held_version !== b.version" class="text-muted small"
+                        title="What its held packets say it runs now; the hub's game cannot read them yet">
+                    → <span class="font-mono">{{ b.held_version }}</span></span>
                   <span v-if="b.below_min" class="badge badge-danger">below minimum</span>
+                  <span v-if="b.ahead_of_hub" class="badge badge-warning"
+                        title="It speaks a newer protocol than the hub's game: update the hub's game">
+                    ahead of hub</span>
+                  <span v-else-if="state.frozen && b.behind_hub" class="badge badge-warning"
+                        title="It runs an older version than the hub's game">to update</span>
                 </td>
                 <td>
                   <span class="font-mono">{{ b.ruleset || '-' }}</span>
@@ -244,7 +276,9 @@ onBeforeUnmount(() => window.clearInterval(timer))
                 </td>
                 <td v-if="state.frozen" :title="at(b.quiet_since)">
                   <span v-if="b.quiet_since" class="badge badge-success">{{ ago(b.quiet_since) }}</span>
-                  <span v-else class="badge badge-warning">not yet</span>
+                  <span v-else class="badge badge-warning"
+                        title="It has sent no quiet report for this freeze yet. A frozen board sends one when it next runs.">
+                    no report yet</span>
                 </td>
               </tr>
             </tbody>
@@ -346,6 +380,10 @@ onBeforeUnmount(() => window.clearInterval(timer))
 }
 .small {
   font-size: 0.85rem;
+}
+.steps {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
 }
 .badge + .badge,
 .font-mono + .badge {

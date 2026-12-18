@@ -438,7 +438,7 @@ def ib_api(api, tmp_path, monkeypatch):
     (folder / "coord.key").write_text("secret")
     (folder / "ibnodes.dat").write_text("1\nNova Hub\n-\n-\n-\n-\n\n2\nAlpha #1\n-\n-\n-\n-\n")
     (folder / "held" / "L902-2-1-0.brp").write_text(json.dumps(
-        {"FromBoard": "Alpha #1", "FromNode": 2, "Protocol": 6}))
+        {"FromBoard": "Alpha #1", "FromNode": 2, "Protocol": 6, "Version": "0.3.0 (abc1234)"}))
     monkeypatch.setattr(game_reset_api, "get_config",
                         lambda: SimpleNamespace(_raw=raw, get=raw.get))
     scheduled = []
@@ -457,6 +457,11 @@ def test_the_hub_game_endpoint_reads_the_coordinators_world(ib_api):
     alpha = next(b for b in body["boards"] if b["name"] == "Alpha #1")
     assert (alpha["bbs_index"], alpha["version"], alpha["round_trip_days"],
             alpha["protocol_held"]) == (2, "0.2.6", 0.25, True)
+    # Updated ahead of the hub's game (#270): its new version shows only in the
+    # packets the hub holds, and the hub's game is the one to update.
+    assert (alpha["held_version"], alpha["ahead_of_hub"], alpha["behind_hub"]) == (
+        "0.3.0 (abc1234)", True, False)
+    assert body["hub_version"] == "test"
     assert [(h["file"], h["reason"]) for h in body["held"]] == [("L902-2-1-0.brp", "protocol")]
     assert "in_flight" not in body
 

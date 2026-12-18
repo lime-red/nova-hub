@@ -122,6 +122,20 @@ def test_a_protocol_hold_the_board_has_talked_past_is_a_leftover(tmp_path):
     assert not g.board_at(3).protocol_held
 
 
+def test_a_board_ahead_of_the_hub_states_its_version_in_held_packets(tmp_path):
+    """A board updated before the hub's game (#270): the hub cannot read its
+    packets, so their Version is the only word of what it runs now."""
+    folder = make_game(tmp_path / "ib", {"BoardVersion": {"Bravo #1": "0.2.9 (6914a8e)"}}, held=[
+        ("L902-3-1-0.brp", {"FromBoard": "Bravo #1", "Protocol": 8, "Version": "0.3.0 (1dcc0b7)"},
+         NOW - dt.timedelta(minutes=20)),
+        ("L902-3-2-0.brp", {"FromBoard": "Bravo #1", "Protocol": 8, "Version": "0.3.0-rc1"},
+         NOW - dt.timedelta(minutes=40)),
+    ])
+    b = ib_hub_game.read(folder, hub_protocol=7, now=NOW).board_at(3)
+    assert b.protocol_held and (b.version, b.held_version, b.held_protocol) == (
+        "0.2.9 (6914a8e)", "0.3.0 (1dcc0b7)", 8)
+
+
 # ── the attack trace ──────────────────────────────────────────────────────
 
 def test_a_held_targets_attack_is_paused_not_overdue(monkeypatch):

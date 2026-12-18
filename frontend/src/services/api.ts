@@ -499,6 +499,7 @@ export const leaguesApi = {
     hub_routes_mail?: boolean
     recon_request?: boolean
     recon_request_minutes?: number
+    ib_hub_relay?: boolean
     is_active?: boolean
   }) =>
     api.put(`/leagues/${id}`, data),
@@ -544,6 +545,9 @@ export const leaguesApi = {
 
   runPreflight: (leagueId: number) =>
     api.post<LeagueGame>(`/leagues/${leagueId}/preflight`),
+
+  sendReconRequest: (leagueId: number) =>
+    api.post<{ message: string }>(`/leagues/${leagueId}/recon-request`),
 
   updateMember: (leagueId: number, membershipId: number, data: {
     bbs_index?: number
@@ -707,6 +711,9 @@ export interface IbBoard {
   other_rules: boolean
   below_min: boolean
   protocol_held: boolean
+  held_version: string | null
+  ahead_of_hub: boolean
+  behind_hub: boolean
   held: Record<string, number>
   round_trip_days: number | null
   round_trip_seen: string | null
@@ -734,6 +741,8 @@ export interface IbGameState {
   started: string | null
   ruleset: string | null
   min_board_version: string | null
+  hub_version: string | null
+  hub_protocol: number | null
   frozen: boolean
   freeze_serial: number
   freeze_message: string | null

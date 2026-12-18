@@ -366,12 +366,33 @@ def test_the_roster_is_a_mesh_with_the_hub_as_node_1_and_the_keys_on_line_7(hub)
     content, problems = IB.roster(hub["db"], hub["config"], hub["league"])
     assert problems == []
     entries = [e.split("\r\n") for e in content.strip("\r\n").split("\r\n\r\n")]
-    assert [e[0] for e in entries] == ["1", "2", "3", "4"]  # no HOST lines
-    assert entries[0][:3] == ["1", "Nova Hub", "21:1/100"]
+    # No HOST lines; a new IB league marks the hub RELAY (#243).
+    assert [e[0] for e in entries] == ["1 RELAY", "2", "3", "4"]
+    assert entries[0][:3] == ["1 RELAY", "Nova Hub", "21:1/100"]
     assert entries[0][6] == KEY_HUB
     assert entries[1] == ["2", "Board A", "-", "-", "-", "-"]
     assert entries[3][6] == KEY_C
     assert "HOST" not in content
+
+
+def test_the_roster_can_mark_the_hub_relay(hub):
+    """#243: "1 RELAY", a board with no players, and still a mesh (no HOST)."""
+    hub["league"].ib_hub_relay = True
+    hub["db"].commit()
+    content, problems = IB.roster(hub["db"], hub["config"], hub["league"])
+    assert problems == []
+    entries = [e.split("\r\n") for e in content.strip("\r\n").split("\r\n\r\n")]
+    assert [e[0] for e in entries] == ["1 RELAY", "2", "3", "4"]
+    assert "HOST" not in content
+    # Off, the hub's line is a plain node number.
+    hub["league"].ib_hub_relay = False
+    hub["db"].commit()
+    content, _ = IB.roster(hub["db"], hub["config"], hub["league"])
+    assert content.strip("\r\n").split("\r\n")[0] == "1"
+    # The hub's own reading of the roster still finds node 1.
+    from backend.services import ib_hub_game
+    (hub["game"] / "ibnodes.dat").write_text(content)
+    assert ib_hub_game.roster(hub["game"])["Nova Hub"] == 1
 
 
 def test_the_roster_needs_the_hub_at_node_1(hub):

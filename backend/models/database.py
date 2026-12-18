@@ -343,6 +343,13 @@ class League(Base):
     recon_request = Column(Boolean, nullable=False, default=False, server_default="0")
     recon_request_minutes = Column(Integer, nullable=False, default=360, server_default="360")
     recon_requested_at = Column(DateTime, nullable=True)
+    # Immortal Barons: the roster writes the hub's line as "1 RELAY", a board
+    # with no players, shown to players only in Travel Times (#243). On for a
+    # new IB league; leagues that existed before the column stay off until an
+    # admin turns it on, since realms already on the hub's board could no
+    # longer be played.
+    ib_hub_relay = Column(Boolean, nullable=False, server_default="0",
+                          default=lambda ctx: ctx.get_current_parameters().get("game_type") == "I")
 
     # Relationships
     packets = relationship("Packet", back_populates="league")

@@ -307,7 +307,8 @@ class ImmortalBaronsProvider(GameProvider):
         """ibnodes.dat for the league, or None and why not.
 
         No HOST lines: the hub does the routing, so the game must see a mesh.
-        With no members yet it is the hub alone, which a new league's game
+        With `ib_hub_relay` the hub's line is "1 RELAY" (#243): flagged as a
+        board with no players, still a mesh. With no members yet it is the hub alone, which a new league's game
         starts with; the Coordinator resets and runs on it (tried on the rig,
         2026-11-03).
         """
@@ -327,14 +328,14 @@ class ImmortalBaronsProvider(GameProvider):
             problems.append(f"{league.full_id}: the hub's game has no board key (a 64-character "
                             f"hex key); the hub's entry is written without one")
 
-        def entry(number, name, address, city, state, country, key):
-            lines = [str(number), _field(name), _field(address),
+        def entry(number, name, address, city, state, country, key, relay=False):
+            lines = [f"{number} RELAY" if relay else str(number), _field(name), _field(address),
                      _field(city), _field(state), _field(country)]
             return lines + ([key] if key else []) + [""]
 
         lines = entry(1, hub_config.get("bbs_name") or "Nova Hub", league.hub_fidonet_address,
                       hub_config.get("city"), hub_config.get("state"), hub_config.get("country"),
-                      hub_key)
+                      hub_key, relay=bool(league.ib_hub_relay))
         for m in members:
             client = db.get(Client, m.client_id)
             lines += entry(m.bbs_index, client.bbs_name if client else f"BBS {m.bbs_index}",

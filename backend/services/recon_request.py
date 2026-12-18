@@ -16,9 +16,14 @@ under the processing lock so no other run touches the game in between.
 `recon_requested_at` moves on even when REQUEST fails, so a broken game is
 retried one period later, not every minute. It is not moved when the lock
 can't be had (a long reset holding it): the next check tries again.
+
+An admin can also send one now from the league page (#265), with or without
+the timer on. That request runs the same way but leaves `recon_requested_at`
+alone, so the timer keeps its schedule.
 """
+import asyncio
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -104,3 +109,86 @@ async def run_due(db: Session, config: dict) -> List[str]:
         # Also starts any pass an upload queued meanwhile.
         _release_lock()
     return [l.full_id for l in asked]
+
+
+# ── sent now, by hand (#265) ──────────────────────────────────────────────
+
+_now_pending: Set[int] = set()   # league ids with a request-now queued or running
+_now_jobs: Set[asyncio.Task] = set()
+
+
+def cannot_send_now(config: dict, league: League) -> Optional[Tuple[int, str]]:
+    """Why a request can't be sent for the league now, as (HTTP status, reason),
+    or None."""
+    if league.game_type not in GAMES:
+        return 400, "A recon request is for BRE and FE leagues only"
+    install = league_game(config, league)
+    if install is None:
+        return 404, f"The hub has no game for {league.full_id}"
+    if not install.runnable:
+        return 409, f"The hub's game for {league.full_id} is not ready to run, or the league is disabled"
+    if league.id in _now_pending:
+        return 409, f"A recon request for {league.full_id} is already on its way"
+    return None
+
+
+async def send_now(league_id: int, config: dict, lock_wait: float = LOCK_WAIT) -> bool:
+    """The background job: send_one in its own session."""
+    from backend.core.database import get_session
+    db = get_session()
+    try:
+        league = db.get(League, league_id)
+        return league is not None and await send_one(db, league, config, lock_wait)
+    except Exception:
+        logger.exception(f"Recon request now: league {league_id} failed unexpectedly")
+        return False
+    finally:
+        _now_pending.discard(league_id)
+        db.close()
+
+
+async def send_one(db: Session, league: League, config: dict,
+                   lock_wait: float = LOCK_WAIT) -> bool:
+    """REQUEST then PLANETARY for one league, as the timer does, without moving
+    the timer's clock. True when the request went out."""
+    from backend.services.game_reset.perform import _release_lock, _take_lock
+    from backend.services.processing_service import ProcessingService
+
+    if not await _take_lock(lock_wait):
+        logger.error(f"Recon request now: {league.full_id}: the processing lock was busy "
+                     f"for over {lock_wait // 60:.0f} minutes; not sent")
+        return False
+    try:
+        # Checked again under the lock: a reset may have run meanwhile.
+        install = league_game(config, league)
+        if install is None or not install.runnable:
+            logger.error(f"Recon request now: {league.full_id}'s game can't run; not sent")
+            return False
+        service = ProcessingService(db, config)
+        result = await service.dosemu_runner.run_request_command(install)
+        if result.get("status") != "success":
+            logger.error(f"Recon request now: {league.full_id} REQUEST failed: "
+                         f"{result.get('error') or result.get('status')}")
+            return False
+        run = await service.process_batch(
+            also=((game_for_letter(league.game_type).code, league.league_id),))
+        if run is not None and run.status == "completed":
+            logger.info(f"Recon request now: sent for {league.full_id} "
+                        f"(processing run {run.id})")
+        else:
+            logger.error(f"Recon request now: queued for {league.full_id}, but the "
+                         f"processing run after it did not complete"
+                         + (f" (run {run.id}: {run.error_message})" if run else "")
+                         + "; the next run that works sends it")
+        return True
+    finally:
+        _release_lock()
+
+
+def schedule_now(league: League, config: dict) -> asyncio.Task:
+    """Start send_now in the background; the caller checked cannot_send_now."""
+    _now_pending.add(league.id)
+    task = asyncio.get_running_loop().create_task(send_now(league.id, config))
+    _now_jobs.add(task)
+    task.add_done_callback(_now_jobs.discard)
+    return task

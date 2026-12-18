@@ -7,6 +7,45 @@ per change; a release gathers them here.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-17
+
+### Added
+- **IB: mark the hub's board as a relay** (#243). A new per-league setting
+  writes the hub's roster line as `1 RELAY`. Players then see the hub's board
+  only in Travel Times, not as an empty planet in the planet list, scores or
+  diplomacy, and the hub's game takes no realms. The league stays a mesh. It
+  is on for a new IB league; existing leagues start off. If the hub's board
+  has realms, the league page names them and warns that a relay shuts them
+  out. Changing the setting rewrites the roster, which the hub's game
+  broadcasts on its next run. On the league page, IB leagues show "Hub's
+  Board" in place of "Hub Routes Mail", which IB's roster never used. Needs
+  migration `a4e7c19d2b56`.
+- **Send a recon request now** (#265). BRE and FE league pages have a
+  `Send now` button beside Recon Request (admins only). The hub's game asks
+  every board for a Recon Update straight away, whether or not the timed
+  request is on, and the timer keeps its own schedule. API:
+  `POST /management/api/v1/leagues/{id}/recon-request`.
+
+### Changed
+- **IB League Coordinator: a protocol update now goes hub first** (#270). While
+  the league is frozen, the panel lists the steps in order: update the hub's
+  game, then each board, then thaw. It shows the hub's own game version and
+  protocol. A board updated before the hub is marked `ahead of hub`, with the
+  new version its held packets state, and a board still on an older version
+  than the hub's game is marked `to update`.
+- **"Quiet since" reads `no report yet`** instead of "not yet", which read as
+  "not yet updated".
+- **Dependency updates** (#279): FastAPI 0.168.1, uvicorn 0.57.0, bcrypt 5,
+  aiofiles 25 and pytest 9 on the Python side; pinia 4 (with
+  `@vue/devtools-api` 8), `@vitejs/plugin-vue` 6 and Node 26 for the
+  frontend. bcrypt 5 refuses passwords over 72 bytes, which the hub already
+  refused when a password is set, so nothing changes for sign-in.
+- **Turnaround chart: samples over 3 days, not 14, are left off the chart**
+  and counted in the table's column, now headed `>3 days` instead of
+  "Over 14.0 days". Turnaround is normally minutes to a day, so anything
+  longer is a board that was off. A game-cycle gap that began before the
+  chosen window is now found too, so it's counted rather than missed.
+
 ## [0.15.0] - 2026-12-12
 
 ### Added

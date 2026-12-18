@@ -146,6 +146,12 @@ class IbBoard(BaseModel):
     protocol_held: bool = Field(False, description="Its packets are held for a protocol "
                                                    "the hub's build cannot read, and it "
                                                    "has not talked past that since")
+    held_version: Optional[str] = Field(None, description="The newest version its protocol-"
+                                                          "held packets state: a board updated "
+                                                          "ahead of the hub's game")
+    ahead_of_hub: bool = Field(False, description="Its held packets speak a newer protocol "
+                                                  "than the hub's game: update the hub's game")
+    behind_hub: bool = Field(False, description="It runs an older version than the hub's game")
     held: Dict[str, int] = {}
     round_trip_days: Optional[float] = None
     round_trip_seen: Optional[str] = None
@@ -177,6 +183,10 @@ class IbGameState(BaseModel):
     started: Optional[str] = None
     ruleset: Optional[str] = None
     min_board_version: Optional[str] = None
+    hub_version: Optional[str] = Field(None, description="The version of the hub's own game "
+                                                         "(its image)")
+    hub_protocol: Optional[int] = Field(None, description="The protocol the hub's game last "
+                                                          "stated in a packet")
     frozen: bool = False
     freeze_serial: int = 0
     freeze_message: Optional[str] = None

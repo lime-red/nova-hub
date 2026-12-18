@@ -447,6 +447,9 @@ async def get_ib_game(
     state.saved = _iso_utc(game.saved)
     state.started = game.started
     state.ruleset, state.min_board_version = game.ruleset, game.min_board_version
+    image = league.install.image if league.install is not None else None
+    state.hub_version = image.version if image is not None else None
+    state.hub_protocol = protocol
     state.frozen, state.freeze_serial = game.frozen, game.freeze_serial
     state.freeze_message = game.freeze_message
     state.frozen_at, state.thawed_at = _iso_utc(game.frozen_at), _iso_utc(game.thawed_at)
@@ -455,7 +458,9 @@ async def get_ib_game(
         last_packet=_iso_utc(b.last_packet), version=b.version, ruleset=b.ruleset,
         other_rules=bool(b.ruleset and game.ruleset and b.ruleset != game.ruleset),
         below_min=ib_hub_game.below(b.version, game.min_board_version),
-        protocol_held=b.protocol_held, held=b.held,
+        protocol_held=b.protocol_held, held=b.held, held_version=b.held_version,
+        ahead_of_hub=bool(b.protocol_held and b.held_protocol and b.held_protocol > game.protocol),
+        behind_hub=ib_hub_game.below(b.held_version or b.version, state.hub_version),
         round_trip_days=b.round_trip_days, round_trip_seen=_iso_utc(b.round_trip_seen),
         quiet_since=_iso_utc(b.quiet_since),
     ) for b in sorted(boards.values(), key=lambda b: (b.index is None, b.index or 0, b.name))]

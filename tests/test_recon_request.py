@@ -124,6 +124,44 @@ async def test_the_lock_is_released(db_session, fake):
     processing_service._processing_lock.release()
 
 
+# ── sent now, by hand (#265) ──────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_sending_now_leaves_the_timer_alone(db_session, fake):
+    last = NOW - timedelta(minutes=10)
+    league = make(db_session, "015", "F", recon_request=True, recon_requested_at=last)
+    assert await recon_request.send_one(db_session, league, {})
+    service = FakeService.made[0]
+    service.dosemu_runner.run_request_command.assert_awaited_once()
+    service.process_batch.assert_awaited_once_with(also=(("FE", "015"),))
+    assert league.recon_requested_at == last
+    assert processing_service._processing_lock.acquire(blocking=False)
+    processing_service._processing_lock.release()
+
+
+@pytest.mark.asyncio
+async def test_sending_now_works_with_the_timer_off(db_session, fake):
+    league = make(db_session, "015", "B")
+    assert await recon_request.send_one(db_session, league, {})
+    assert league.recon_requested_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_request_now_runs_no_planetary(db_session, fake):
+    league = make(db_session, "015", "B")
+    fake["015B"] = "error"
+    assert not await recon_request.send_one(db_session, league, {})
+    FakeService.made[0].process_batch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_busy_lock_sends_nothing_now(db_session, fake, monkeypatch):
+    from backend.services.game_reset import perform
+    league = make(db_session, "015", "B")
+    monkeypatch.setattr(perform, "_take_lock", AsyncMock(return_value=False))
+    assert not await recon_request.send_one(db_session, league, {})
+    assert FakeService.made == []
+
+
 def test_the_game_command():
     from backend.services.games import game_for_letter
     assert game_for_letter("B").command("request") == "BRE.EXE REQUEST"
@@ -194,3 +232,30 @@ def test_ib_and_silly_periods_are_refused(api, db_session):
     for minutes in (0, recon_request.MIN_MINUTES - 1, recon_request.MAX_MINUTES + 1):
         assert api.put(f"/management/api/v1/leagues/{bre.id}",
                        json={"recon_request_minutes": minutes}).status_code == 422
+
+
+def test_send_now_through_the_api(api, db_session, monkeypatch):
+    bre = make(db_session, "015", "B")
+    ib = make(db_session, "015", "I")
+    monkeypatch.setattr(recon_request, "league_game", lambda config, league: SimpleNamespace(
+        runnable=True))
+    queued = []
+    monkeypatch.setattr(recon_request, "schedule_now",
+                        lambda league, config: queued.append(league.full_id))
+    url = "/management/api/v1/leagues/{}/recon-request"
+    r = api.post(url.format(bre.id))
+    assert r.status_code == 202, r.text
+    assert queued == ["015B"]
+    assert api.post(url.format(ib.id)).status_code == 400
+    assert api.post(url.format(9999)).status_code == 404
+    # One at a time per league.
+    monkeypatch.setattr(recon_request, "_now_pending", {bre.id})
+    assert api.post(url.format(bre.id)).status_code == 409
+
+
+def test_send_now_needs_a_runnable_game(api, db_session, monkeypatch):
+    bre = make(db_session, "015", "B")
+    monkeypatch.setattr(recon_request, "league_game", lambda config, league: SimpleNamespace(
+        runnable=False))
+    r = api.post(f"/management/api/v1/leagues/{bre.id}/recon-request")
+    assert r.status_code == 409

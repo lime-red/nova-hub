@@ -14,6 +14,7 @@ export interface League {
   recon_request?: boolean
   recon_request_minutes?: number
   recon_requested_at?: string | null
+  ib_hub_relay?: boolean
   is_active: boolean
   member_count: number
 }
@@ -64,6 +65,8 @@ export interface LeagueDetail {
   recon_request?: boolean
   recon_request_minutes?: number
   recon_requested_at?: string | null
+  ib_hub_relay?: boolean
+  ib_hub_players?: string[]   // IB, admins only: realms on the hub's own board
   dosemu_path?: string
   game_executable?: string
   is_active: boolean
@@ -171,6 +174,7 @@ export const useLeaguesStore = defineStore('leagues', () => {
     hub_routes_mail?: boolean
     recon_request?: boolean
     recon_request_minutes?: number
+    ib_hub_relay?: boolean
     is_active?: boolean
   }): Promise<boolean> {
     loading.value = true
@@ -236,6 +240,18 @@ export const useLeaguesStore = defineStore('leagues', () => {
       return response.data
     } catch (err: unknown) {
       error.value = apiError(err, 'Failed to run preflight')
+      return null
+    }
+  }
+
+  // Have the hub's game ask every board for a recon now; the timer is untouched.
+  // Returns the hub's message, or null (with `error` set).
+  async function sendReconRequest(leagueId: number): Promise<string | null> {
+    error.value = null
+    try {
+      return (await leaguesApi.sendReconRequest(leagueId)).data.message
+    } catch (err: unknown) {
+      error.value = apiError(err, 'Failed to send the recon request')
       return null
     }
   }
@@ -318,6 +334,7 @@ export const useLeaguesStore = defineStore('leagues', () => {
     deleteLeague,
     generateNodelist,
     runPreflight,
+    sendReconRequest,
     addMember,
     removeMember,
     updateMember,

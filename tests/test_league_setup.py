@@ -279,7 +279,7 @@ async def test_set_up_an_immortal_barons_league(hub):
     assert row.hub_board_key == "ab" * 32
     assert (folder / "coord.pub").read_text() == "cd" * 32
     roster = (folder / "ibnodes.dat").read_bytes().decode().split("\r\n")
-    assert roster[:7] == ["1", "Nova Hub", "903:903/1", "-", "-", "-", "ab" * 32]
+    assert roster[:7] == ["1 RELAY", "Nova Hub", "903:903/1", "-", "-", "-", "ab" * 32]
     assert league.hub_routes_mail is False
 
 

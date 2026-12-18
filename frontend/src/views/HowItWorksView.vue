@@ -89,7 +89,7 @@ const EQUIVALENTS = [
                 <code>powershell</code> folder, not one script.
             </p>
             <p>
-                You can also run the Python client on Windows
+                You can also run the Python client on Windows. Select Linux on the credentials page to download <code>config.toml</code>, adapt the Linux-specific paths and maintenance settings for Windows, and use the Python commands below.
             </p>
             <p>
                 <strong>Roll your own:</strong> Advanced mode, small API, see the Github repo for details.
@@ -163,7 +163,7 @@ const EQUIVALENTS = [
         <p>
           Ask the hub admin. Include the validator's output
           and the client log from the run that went wrong; with <code>--verbose</code> (Python) or
-          <code>-Verbose</code>(Powershell)) the log says which league, packet and request failed.
+          <code>-Verbose</code>(Powershell) the log says which league, packet and request failed.
         </p>
       </section>
 

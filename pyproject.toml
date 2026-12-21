@@ -56,7 +56,7 @@ dev = [
 # tag, since a scenario asserting on which action it chose asserts on that
 # version's weights.
 rig = [
-    "bre-agent @ git+https://gitea-hl.taild204f.ts.net/claude/bre-agent.git@v0.1.0",
+    "bre-agent @ git+https://gitea-hl.taild204f.ts.net/lime/bre-agent.git@v0.1.0",
 ]
 
 [tool.pytest.ini_options]

@@ -404,7 +404,7 @@ nothing installed by hand survives it, by design.
 `bre-agent` is pinned to a **tag, not a branch**: a scenario asserting on which
 action the agent chose is asserting on that version's goal weights and alignment
 table, so an unpinned dependency would make those tests change meaning without a
-commit. `claude/bre-agent` and `lime/sr-harness` are public, so the rig and the nightly runner need no
+commit. `lime/bre-agent` and `lime/sr-harness` are public, so the rig and the nightly runner need no
 credentials — novatest-hl has no ssh access to gitea, but https works.
 
 `run.sh` checks for what the rig imports before doing anything and says exactly

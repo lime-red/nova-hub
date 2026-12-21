@@ -305,7 +305,7 @@ wheels = [
 [[package]]
 name = "bre-agent"
 version = "0.1.0"
-source = { git = "https://gitea-hl.taild204f.ts.net/claude/bre-agent.git?rev=v0.1.0#953a04fe2a521673df9f8e3590eb349ab521ceb9" }
+source = { git = "https://gitea-hl.taild204f.ts.net/lime/bre-agent.git?rev=v0.1.0#953a04fe2a521673df9f8e3590eb349ab521ceb9" }
 
 [[package]]
 name = "certifi"
@@ -971,7 +971,7 @@ dev = [
     { name = "pytest", specifier = ">=8.3.4" },
     { name = "pytest-asyncio", specifier = ">=0.24.0" },
 ]
-rig = [{ name = "bre-agent", git = "https://gitea-hl.taild204f.ts.net/claude/bre-agent.git?rev=v0.1.0" }]
+rig = [{ name = "bre-agent", git = "https://gitea-hl.taild204f.ts.net/lime/bre-agent.git?rev=v0.1.0" }]
 
 [[package]]
 name = "opentelemetry-api"

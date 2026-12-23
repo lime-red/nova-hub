@@ -193,9 +193,19 @@ fi
 # Immortal Barons: the builds this run plays, and the client that syncs the
 # boards. A build that cannot be had is recorded, and its scenarios fail saying
 # why, so neither step stops the BRE and FE scenarios from running. The games
-# part plays no IB build, so it readies neither.
+# part plays no IB build, so it readies neither. In an IB part, though, the IB
+# scenarios are the whole job: rig.ib_builds failing outright (rather than
+# recording a broken build, which it does and returns 0) would leave them
+# skipped or playing an older build into a green job, so it stops the run.
 if (( ${#ib_kinds[@]} )); then
-    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.ib_builds "${ib_kinds[@]}" ) || echo "WARNING: rig.ib_builds failed; the IB scenarios will say why" >&2
+    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.ib_builds "${ib_kinds[@]}" ) || {
+        rc=$?
+        if [[ -n "$part" ]]; then
+            echo "rig.ib_builds failed (exit $rc): cannot play the $part part" >&2
+            exit "$rc"
+        fi
+        echo "WARNING: rig.ib_builds failed; the IB scenarios will say why" >&2
+    }
     ( cd "$LIVE_DIR" && "$PYTHON" -m rig.nova_client "$client_ref" ) || echo "WARNING: rig.nova_client failed; the IB scenarios cannot sync" >&2
 fi
 

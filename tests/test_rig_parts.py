@@ -149,3 +149,29 @@ def test_run_sh_refuses_an_unknown_part():
     result = _script("run.sh", "--part", "trunk", NOVATEST_PYTHON=sys.executable)
     assert result.returncode == 2
     assert "--part trunk: not one of ib-release, ib-trunk, games" in result.stderr
+
+
+@pytest.fixture
+def failing_ib_builds(tmp_path):
+    """An interpreter for run.sh whose rig.ib_builds fails outright (exit 3) and
+    which does nothing, successfully, for everything else run.sh asks of it."""
+    fake = tmp_path / "python"
+    fake.write_text('#!/bin/sh\n'
+                    'case "$*" in *"-m rig.ib_builds"*) exit 3 ;; esac\n'
+                    '[ "$1" = - ] && cat >/dev/null\nexit 0\n')
+    fake.chmod(0o755)
+    return str(fake)
+
+
+@pytest.mark.parametrize("part", ["ib-release", "ib-trunk"])
+def test_an_ib_part_stops_when_its_builds_cannot_be_readied(failing_ib_builds, part):
+    """Otherwise its scenarios skip, or play an older build, into a green job (F6)."""
+    result = _script("run.sh", "--part", part, NOVATEST_PYTHON=failing_ib_builds)
+    assert result.returncode == 3, result.stderr
+    assert f"cannot play the {part} part" in result.stderr
+
+
+def test_an_unsplit_run_goes_on_to_the_other_games_when_ib_builds_fails(failing_ib_builds):
+    result = _script("run.sh", NOVATEST_PYTHON=failing_ib_builds)
+    assert result.returncode == 0, result.stderr
+    assert "WARNING: rig.ib_builds failed" in result.stderr

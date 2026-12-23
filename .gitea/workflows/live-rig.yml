@@ -14,30 +14,102 @@
 # branch, it tries that commit through run.sh --try and leaves the checkout on
 # main. A full run is about 26 minutes, longer when the day's fixtures are
 # rebuilt first.
+#
+# Three jobs, one part of the suite each (tests/live/rig/parts.py), so each
+# passes or fails on its own (#306):
+#
+# - ib-release: the latest Immortal Barons release. Its result is the release's
+#   deploy gate, and its "IB release tested" step prints the build it played,
+#   as "IB release immortal-barons 0.3.1 (e5abb98)", from its own log.
+# - games: BRE, Falcon's Eye and the hub's own scenarios.
+# - ib-trunk: IB trunk, and the release -> trunk upgrade (it readies the
+#   release too, for that). Trunk failing fails this job and the run, never the
+#   release job.
+#
+# The runner has capacity 1 and every run takes the rig lock, so they run one
+# after another; `needs` puts them in this order, and `always()` runs the next
+# one whatever the last one did.
 name: live-rig
 
 on:
   schedule:
-    # Gitea reads this in UTC.
+    # Gitea reads this in UTC. The start drifts (a run has started 8 h late),
+    # so read the result for the version, not for the time of day.
     - cron: "0 3 * * *"
   workflow_dispatch:
 
 jobs:
-  rig:
+  ib-release:
+    name: IB release
     runs-on: novatest
+    # The longest: it is the one that rebuilds the day's fixtures, and waits
+    # for the rig lock if a hand-started run holds it.
     timeout-minutes: 90
     steps:
-      - name: Run the rig
+      - name: Run the IB release scenarios
         # A non-zero exit is a real failure: the suite skips itself only when
-        # dosemu is missing, which on this host would be the news.
+        # dosemu is missing, which on this host would be the news. The log is
+        # kept so the next step can say what this invocation chose.
+        shell: bash
         run: |
+          set -o pipefail
           sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}"
+            "${{ github.ref_name }}" "${{ github.sha }}" ib-release 2>&1 \
+            | tee "${RUNNER_TEMP:-.}/ib-release.log"
+
+      - name: IB release tested
+        if: always()
+        # The one line to read for which release this job played, taken from
+        # this job's own log: current.json is shared, and another run on the rig
+        # may have rewritten it since. Fails if this job chose no build.
+        shell: bash
+        run: |
+          log="${RUNNER_TEMP:-.}/ib-release.log"
+          line=$(grep -m1 '^IB release ' "$log" 2>/dev/null) || line="IB release NONE: this job chose no build"
+          echo "$line"
+          grep -m1 '^IB release: .*playing the last one' "$log" 2>/dev/null || true
+          [[ "$line" != "IB release NONE"* ]]
 
       - name: Where the transcripts are
         if: failure()
         # A failed game run is diagnosed from its dosemu transcript. They stay
         # on the rig; host mode has no artifact upload.
+        run: |
+          echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
+          ls -t /srv/novatest/logs | head -20 || true
+
+  games:
+    name: BRE and Falcon's Eye
+    needs: ib-release
+    if: ${{ always() }}
+    runs-on: novatest
+    timeout-minutes: 75
+    steps:
+      - name: Run the BRE, Falcon's Eye and hub scenarios
+        run: |
+          sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
+            "${{ github.ref_name }}" "${{ github.sha }}" games
+
+      - name: Where the transcripts are
+        if: failure()
+        run: |
+          echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
+          ls -t /srv/novatest/logs | head -20 || true
+
+  ib-trunk:
+    name: IB trunk
+    needs: games
+    if: ${{ always() }}
+    runs-on: novatest
+    timeout-minutes: 60
+    steps:
+      - name: Run the IB trunk scenarios
+        run: |
+          sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
+            "${{ github.ref_name }}" "${{ github.sha }}" ib-trunk
+
+      - name: Where the transcripts are
+        if: failure()
         run: |
           echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
           ls -t /srv/novatest/logs | head -20 || true

@@ -52,6 +52,14 @@ def _why_not_available():
 _UNAVAILABLE = _why_not_available()
 
 
+def pytest_configure(config):
+    """On the rig, the hub's loguru lines reach pytest's live log (rig/live_log.py)."""
+    if os.getenv("NOVATEST_RIG") == "1":
+        from rig.live_log import bridge_loguru
+
+        bridge_loguru()
+
+
 LIVE_DIR = Path(__file__).resolve().parent
 
 
@@ -61,13 +69,41 @@ def pytest_collection_modifyitems(config, items):
     A conftest hook sees every item in the session, not just the ones under its
     own directory -- so without the path filter a plain `pytest tests/` silently
     skips the entire unit suite as well, and reports it as a clean run.
+
+    With NOVATEST_PART set (run.sh --part), the live scenarios of the other
+    parts are deselected, so each part passes or fails on its own (#306).
     """
+    part = os.getenv("NOVATEST_PART")
+    if part:
+        _select_part(config, items, part)
+        # A part is a job's whole result: on the rig, a run that cannot play is a
+        # failure, not ten skips that leave the job green.
+        if _UNAVAILABLE and os.getenv("NOVATEST_RIG") == "1" and not config.option.collectonly:
+            raise pytest.UsageError(f"cannot play the {part} part: {_UNAVAILABLE}")
     if not _UNAVAILABLE:
         return
     skip = pytest.mark.skip(reason=_UNAVAILABLE)
     for item in items:
         if LIVE_DIR in Path(str(item.fspath)).resolve().parents:
             item.add_marker(skip)
+
+
+def _select_part(config, items, part):
+    from rig.parts import PARTS, part_of
+
+    if part not in PARTS:
+        raise pytest.UsageError(f"NOVATEST_PART={part!r}: not one of {', '.join(PARTS)}")
+    keep, drop = [], []
+    for item in items:
+        if LIVE_DIR not in Path(str(item.fspath)).resolve().parents:
+            keep.append(item)
+            continue
+        params = getattr(item, "callspec", None)
+        build = params.params.get("ib_build") if params else None
+        (keep if part_of(item.fixturenames, build and build[0]) == part else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 @pytest.fixture(scope="session")
@@ -185,6 +221,19 @@ def ib_build(request, rig_available):
         pytest.fail(f"IB {kind} {entry.get('ref', '')}: {entry['error']}", pytrace=False)
     return Build(kind=kind, ref=entry["ref"], commit=entry.get("commit", ""),
                  binary=Path(entry["binary"]), version=entry["version"])
+
+
+@pytest.fixture
+def ib_release(rig_available):
+    """current.json's release entry, for a scenario that plays the release alone
+    (rig.parts puts it in the ib-release part). A build that failed is a failure."""
+    from rig.ib_league import builds
+
+    entry = builds().get("release") or {}
+    if "binary" not in entry:
+        pytest.fail(f"IB release {entry.get('ref', '')}: "
+                    f"{entry.get('error', 'no build recorded; run.sh makes them')}", pytrace=False)
+    return entry
 
 
 @pytest.fixture

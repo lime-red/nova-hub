@@ -152,14 +152,21 @@ def test_run_sh_refuses_an_unknown_part():
 
 
 @pytest.fixture
-def failing_ib_builds(tmp_path):
+def failing_ib_builds(tmp_path, monkeypatch):
     """An interpreter for run.sh whose rig.ib_builds fails outright (exit 3) and
-    which does nothing, successfully, for everything else run.sh asks of it."""
+    which does nothing, successfully, for everything else run.sh asks of it.
+
+    git is stubbed to fail too, so run.sh takes its detached-HEAD path and never
+    fetches: the unit suite stays off the network (F7)."""
     fake = tmp_path / "python"
     fake.write_text('#!/bin/sh\n'
                     'case "$*" in *"-m rig.ib_builds"*) exit 3 ;; esac\n'
                     '[ "$1" = - ] && cat >/dev/null\nexit 0\n')
     fake.chmod(0o755)
+    git = tmp_path / "git"
+    git.write_text("#!/bin/sh\nexit 1\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     return str(fake)
 
 

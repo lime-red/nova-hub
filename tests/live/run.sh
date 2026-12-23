@@ -6,6 +6,7 @@
 #   ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --setup'
 #   ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --try my-branch -k ib'
 #   ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --client my-branch -k ib'
+#   ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --part ib-release'
 #
 # --build provisions all six installs and captures pristine fixtures. It is a
 # once-per-machine step; every run after that restores from those fixtures.
@@ -31,6 +32,11 @@
 # nova-client at --client REF, default main (rig.nova_client). Pin IB with
 # IB_RELEASE=<tag> or IB_TRUNK=<commit> in the environment.
 #
+# --part PART plays one part of the suite (rig/parts.py): ib-release, ib-trunk
+# or games (BRE, Falcon's Eye and the hub's own scenarios). It readies only the
+# IB build that part plays, and the nightly runs each part as its own job, so
+# IB trunk failing does not fail the IB release (#306). Without it, all three.
+#
 # Everything here is leagues 900B, 901B, 900F and 900I on novatest-hl. Nothing in this tree
 # touches a production host or a production league number.
 set -euo pipefail
@@ -54,6 +60,7 @@ build=0
 setup=0
 try_ref=""
 client_ref=main
+part=""
 args=()
 while (( $# )); do
     case "$1" in
@@ -65,10 +72,22 @@ while (( $# )); do
         --client)
             [[ $# -ge 2 ]] || { echo "--client needs a branch, tag or commit" >&2; exit 2; }
             client_ref="$2"; shift ;;
+        --part)
+            [[ $# -ge 2 ]] || { echo "--part needs ib-release, ib-trunk or games" >&2; exit 2; }
+            part="$2"; shift ;;
         *) args+=("$1") ;;
     esac
     shift
 done
+
+# The kinds of IB build the run plays (rig/parts.py, which has the same table).
+case "$part" in
+    "") ib_kinds=(release trunk) ;;
+    ib-release) ib_kinds=(release) ;;
+    ib-trunk) ib_kinds=(trunk) ;;
+    games) ib_kinds=() ;;
+    *) echo "--part $part: not one of ib-release, ib-trunk, games" >&2; exit 2 ;;
+esac
 
 TRY_ROOT=/srv/novatest/try
 # Not tracked by git, and needed by a tree checked out beside this one.
@@ -109,6 +128,7 @@ if [[ -n "$try_ref" ]]; then
     if (( build )); then args=(--build "${args[@]}"); fi
     if (( setup )); then args=(--setup "${args[@]}"); fi
     args=(--client "$client_ref" "${args[@]}")
+    if [[ -n "$part" ]]; then args=(--part "$part" "${args[@]}"); fi
     exec "$tree/tests/live/run.sh" "${args[@]}"
 fi
 
@@ -170,11 +190,14 @@ if (( build )); then
     ( cd "$LIVE_DIR" && "$PYTHON" -m rig.build )
 fi
 
-# Immortal Barons: both builds, and the client that syncs the boards. A build
-# that cannot be had is recorded, and its scenarios fail saying why, so neither
-# step stops the BRE and FE scenarios from running.
-( cd "$LIVE_DIR" && "$PYTHON" -m rig.ib_builds ) || echo "WARNING: rig.ib_builds failed; the IB scenarios will say why" >&2
-( cd "$LIVE_DIR" && "$PYTHON" -m rig.nova_client "$client_ref" ) || echo "WARNING: rig.nova_client failed; the IB scenarios cannot sync" >&2
+# Immortal Barons: the builds this run plays, and the client that syncs the
+# boards. A build that cannot be had is recorded, and its scenarios fail saying
+# why, so neither step stops the BRE and FE scenarios from running. The games
+# part plays no IB build, so it readies neither.
+if (( ${#ib_kinds[@]} )); then
+    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.ib_builds "${ib_kinds[@]}" ) || echo "WARNING: rig.ib_builds failed; the IB scenarios will say why" >&2
+    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.nova_client "$client_ref" ) || echo "WARNING: rig.nova_client failed; the IB scenarios cannot sync" >&2
+fi
 
 # pytest is run from /tmp: the repo is read-only to the node users and pytest
 # wants somewhere to write its cache.
@@ -187,5 +210,5 @@ cd /tmp
 # even -q, hid it, so the plain no-argument invocation documented at the top of
 # this file was the only one that failed. ${args[@]} on an empty array expands
 # to nothing under set -u on bash 4.4+ (the rig is on 5.2).
-exec env NOVATEST_RIG=1 "$PYTHON" -m pytest "$REPO/tests/live" \
+exec env NOVATEST_RIG=1 NOVATEST_PART="$part" "$PYTHON" -m pytest "$REPO/tests/live" \
     -p no:cacheprovider -W ignore::DeprecationWarning "${args[@]}"

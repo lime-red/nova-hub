@@ -3,6 +3,10 @@
 #
 #   sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh main <sha>
 #   sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh my-branch <sha>
+#   sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh main <sha> ib-release
+#
+# A third argument plays one part of the suite (run.sh --part): ib-release,
+# ib-trunk or games. The workflow runs each as its own job (#306).
 #
 # On main, it moves the rig checkout forward to <sha> (fast-forward only) and
 # runs the suite from it, with --setup so the venv follows the new uv.lock.
@@ -15,8 +19,9 @@
 set -euo pipefail
 
 main() {
-    local ref="${1:?usage: nightly.sh <ref> <sha>}" sha="${2:?usage: nightly.sh <ref> <sha>}"
-    local live repo
+    local ref="${1:?usage: nightly.sh <ref> <sha> [part]}" sha="${2:?usage: nightly.sh <ref> <sha> [part]}"
+    local part="${3:-}" live repo
+    local -a part_args=()
     live="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     repo="$(cd "$live/../.." && pwd)"
     # Under the rig lock before anything moves: a run started by hand may be
@@ -28,10 +33,20 @@ main() {
         echo "not a commit: $sha" >&2
         exit 2
     fi
+    # The runner may pass anything here through sudo: only a known part goes on.
+    case "$part" in
+        "") ;;
+        ib-release|ib-trunk|games) part_args=(--part "$part") ;;
+        *) echo "not a part: $part (ib-release, ib-trunk or games)" >&2; exit 2 ;;
+    esac
+    if (( $# > 3 )); then
+        echo "usage: nightly.sh <ref> <sha> [part]" >&2
+        exit 2
+    fi
 
     git -C "$repo" fetch -q origin
     if [[ "$ref" != main ]]; then
-        exec "$repo/tests/live/run.sh" --setup --try "$sha" -q
+        exec "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" -q
     fi
 
     local branch
@@ -49,7 +64,7 @@ main() {
     # moved on since; that commit gets its own run.
     git -C "$repo" merge -q --ff-only "$sha"
     echo "rig checkout at $(git -C "$repo" log -1 --format='%h %s')" >&2
-    exec "$repo/tests/live/run.sh" --setup -q
+    exec "$repo/tests/live/run.sh" --setup "${part_args[@]}" -q
 }
 
 main "$@"

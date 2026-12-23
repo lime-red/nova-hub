@@ -6,7 +6,11 @@ shows up the night it lands rather than the day it is released. run.sh calls
 this before pytest:
 
     /srv/novatest/venv/bin/python -m rig.ib_builds
+    /srv/novatest/venv/bin/python -m rig.ib_builds release    # one kind only
     IB_RELEASE=v0.2.5 IB_TRUNK=e9d34f2 ... -m rig.ib_builds   # pin either one
+
+Naming kinds refreshes only those, and keeps current.json's entry for the
+others as it was: run.sh --part asks for the kind its part plays (#306).
 
 - **release** is GitHub's latest release, the linux-amd64 archive checked
   against the release's own SHA256SUMS.
@@ -212,7 +216,13 @@ def _prune(keep: dict) -> None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    kinds = tuple(sys.argv[1:] if argv is None else argv) or IB_KINDS
+    unknown = [k for k in kinds if k not in IB_KINDS]
+    if unknown:
+        print(f"not an IB build kind: {', '.join(unknown)} (one of {', '.join(IB_KINDS)})",
+              file=sys.stderr)
+        return 2
     if not IB_ROOT.is_dir() or not os.access(IB_ROOT, os.W_OK):
         print(f"{IB_ROOT} is missing or not writable; create it once with:\n"
               f"  sudo install -d -o $(id -un) -g $(id -gn) -m 755 {IB_ROOT}", file=sys.stderr)
@@ -225,8 +235,9 @@ def main() -> int:
         print(f"could not fetch {IB_UPSTREAM}: {e}", file=sys.stderr)
     pins = {"release": os.environ.get("IB_RELEASE"), "trunk": os.environ.get("IB_TRUNK")}
     makers = {"release": release, "trunk": trunk}
-    chosen = {}
-    for kind in IB_KINDS:
+    # The kinds not asked for keep what an earlier run chose for them.
+    chosen = {k: v for k, v in previous.items() if k in IB_KINDS and k not in kinds}
+    for kind in kinds:
         try:
             chosen[kind] = makers[kind](pins[kind])
         except Exception as e:  # noqa: BLE001 - recorded, and shown by every scenario
@@ -241,9 +252,13 @@ def main() -> int:
             else:
                 chosen[kind] = {"kind": kind, "ref": pins[kind] or "", "error": str(e)}
         chosen[kind]["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    IB_CURRENT.write_text(json.dumps(chosen, indent=2) + "\n")
+    # Whole or not at all: the workflow reads it to say which release a job tested.
+    part = IB_CURRENT.with_name(IB_CURRENT.name + ".part")
+    part.write_text(json.dumps(chosen, indent=2) + "\n")
+    part.replace(IB_CURRENT)
     _prune(chosen)
-    for kind, entry in chosen.items():
+    for kind in kinds:
+        entry = chosen[kind]
         print(f"IB {kind:7} {entry.get('version') or 'NONE: ' + entry['error'].splitlines()[0]}")
     return 0
 

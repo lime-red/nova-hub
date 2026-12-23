@@ -61,13 +61,37 @@ def pytest_collection_modifyitems(config, items):
     A conftest hook sees every item in the session, not just the ones under its
     own directory -- so without the path filter a plain `pytest tests/` silently
     skips the entire unit suite as well, and reports it as a clean run.
+
+    With NOVATEST_PART set (run.sh --part), the live scenarios of the other
+    parts are deselected, so each part passes or fails on its own (#306).
     """
+    part = os.getenv("NOVATEST_PART")
+    if part:
+        _select_part(config, items, part)
     if not _UNAVAILABLE:
         return
     skip = pytest.mark.skip(reason=_UNAVAILABLE)
     for item in items:
         if LIVE_DIR in Path(str(item.fspath)).resolve().parents:
             item.add_marker(skip)
+
+
+def _select_part(config, items, part):
+    from rig.parts import PARTS, part_of
+
+    if part not in PARTS:
+        raise pytest.UsageError(f"NOVATEST_PART={part!r}: not one of {', '.join(PARTS)}")
+    keep, drop = [], []
+    for item in items:
+        if LIVE_DIR not in Path(str(item.fspath)).resolve().parents:
+            keep.append(item)
+            continue
+        params = getattr(item, "callspec", None)
+        build = params.params.get("ib_build") if params else None
+        (keep if part_of(item.fixturenames, build and build[0]) == part else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 @pytest.fixture(scope="session")

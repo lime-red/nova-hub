@@ -84,7 +84,7 @@ done
 case "$part" in
     "") ib_kinds=(release trunk) ;;
     ib-release) ib_kinds=(release) ;;
-    ib-trunk) ib_kinds=(trunk) ;;
+    ib-trunk) ib_kinds=(release trunk) ;;
     games) ib_kinds=() ;;
     *) echo "--part $part: not one of ib-release, ib-trunk, games" >&2; exit 2 ;;
 esac

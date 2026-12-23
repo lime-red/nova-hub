@@ -19,11 +19,12 @@
 # passes or fails on its own (#306):
 #
 # - ib-release: the latest Immortal Barons release. Its result is the release's
-#   deploy gate, and its last step prints the build it played, as
-#   "IB release immortal-barons 0.3.1 (e5abb98)".
+#   deploy gate, and its "IB release tested" step prints the build it played,
+#   as "IB release immortal-barons 0.3.1 (e5abb98)", from its own log.
 # - games: BRE, Falcon's Eye and the hub's own scenarios.
-# - ib-trunk: IB trunk, and the release -> trunk upgrade. Trunk failing fails
-#   this job and the run, never the release job.
+# - ib-trunk: IB trunk, and the release -> trunk upgrade (it readies the
+#   release too, for that). Trunk failing fails this job and the run, never the
+#   release job.
 #
 # The runner has capacity 1 and every run takes the rig lock, so they run one
 # after another; `needs` puts them in this order, and `always()` runs the next
@@ -45,38 +46,29 @@ jobs:
     # for the rig lock if a hand-started run holds it.
     timeout-minutes: 90
     steps:
-      - name: Start time
-        run: echo "RIG_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> "$GITHUB_ENV"
-
       - name: Run the IB release scenarios
         # A non-zero exit is a real failure: the suite skips itself only when
-        # dosemu is missing, which on this host would be the news.
+        # dosemu is missing, which on this host would be the news. The log is
+        # kept so the next step can say what this invocation chose.
+        shell: bash
         run: |
+          set -o pipefail
           sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" ib-release
+            "${{ github.ref_name }}" "${{ github.sha }}" ib-release 2>&1 \
+            | tee "${RUNNER_TEMP:-.}/ib-release.log"
 
       - name: IB release tested
         if: always()
-        # The one line to read for which release this job played. It says
-        # nothing played if this job's run did not get as far as choosing one,
-        # rather than name what an earlier run chose.
+        # The one line to read for which release this job played, taken from
+        # this job's own log: current.json is shared, and another run on the rig
+        # may have rewritten it since. Fails if this job chose no build.
+        shell: bash
         run: |
-          python3 - /srv/novatest/ib/current.json "$RIG_STARTED" <<'EOF'
-          import json, sys
-          path, started = sys.argv[1:]
-          try:
-              entry = json.load(open(path)).get("release") or {}
-          except (OSError, ValueError) as e:
-              entry = {"error": f"cannot read {path}: {e}"}
-          if entry.get("checked_at", "") < started:
-              print(f"IB release NONE: this job chose no build ({path} is from "
-                    f"{entry.get('checked_at') or 'no run'})")
-              sys.exit(1)
-          line = entry.get("version") or "NONE: " + entry.get("error", "no version").splitlines()[0]
-          print(f"IB release {line}")
-          if entry.get("stale"):
-              print(f"  (the last release seen: {entry['stale']})")
-          EOF
+          log="${RUNNER_TEMP:-.}/ib-release.log"
+          line=$(grep -m1 '^IB release ' "$log" 2>/dev/null) || line="IB release NONE: this job chose no build"
+          echo "$line"
+          grep -m1 '^IB release: .*playing the last one' "$log" 2>/dev/null || true
+          [[ "$line" != "IB release NONE"* ]]
 
       - name: Where the transcripts are
         if: failure()

@@ -29,6 +29,12 @@ def test_the_upgrade_scenarios_belong_to_trunk():
     assert part_of(["ib_upgrade_league", "ib_upgrade", "tmp_path"]) == "ib-trunk"
 
 
+def test_a_scenario_playing_the_release_alone_belongs_to_the_release():
+    """The new-IB-league scenario plays the release's binary: a release that
+    breaks league setup must fail the release's job, not the games'."""
+    assert part_of(["hub", "fresh", "ib_release"]) == "ib-release"
+
+
 def test_everything_else_belongs_to_the_games():
     assert part_of(["pristine", "hub", "fresh"]) == "games"
 
@@ -41,7 +47,8 @@ def test_an_ib_build_scenario_without_a_kind_is_an_error_not_a_guess():
 def test_every_part_names_the_ib_builds_it_plays():
     assert set(IB_KINDS) == set(PARTS)
     assert IB_KINDS["ib-release"] == ("release",)
-    assert IB_KINDS["ib-trunk"] == ("trunk",)
+    # Trunk's upgrade scenarios start on the release, readied under trunk's own lock.
+    assert IB_KINDS["ib-trunk"] == ("release", "trunk")
     assert IB_KINDS["games"] == ()
 
 

@@ -14,10 +14,10 @@ the rig (tests/test_rig_parts.py).
 
 PARTS = ("ib-release", "ib-trunk", "games")
 
-# The IB builds each part plays, and so the ones rig.ib_builds refreshes for it.
-# The upgrade scenarios play the release too, but read the entry the release
-# part left in current.json rather than fetch it again.
-IB_KINDS = {"ib-release": ("release",), "ib-trunk": ("trunk",), "games": ()}
+# The IB builds each part plays, and so the ones rig.ib_builds readies for it,
+# under that run's own rig lock. Trunk's upgrade scenarios start on the release,
+# so the trunk part readies it too rather than trust what another run left.
+IB_KINDS = {"ib-release": ("release",), "ib-trunk": ("release", "trunk"), "games": ()}
 
 
 def part_of(fixturenames, ib_kind=None) -> str:
@@ -26,7 +26,8 @@ def part_of(fixturenames, ib_kind=None) -> str:
     `ib_kind` is the kind its ib_build parameter names, if it has one. A
     scenario played once per build belongs to that build's part; one that
     upgrades the release to trunk belongs to trunk, since it fails only when
-    trunk does something the release did not.
+    trunk does something the release did not. One that plays the release build
+    alone (ib_release) belongs to the release.
     """
     if "ib_build" in fixturenames:
         if ib_kind not in ("release", "trunk"):
@@ -34,4 +35,6 @@ def part_of(fixturenames, ib_kind=None) -> str:
         return f"ib-{ib_kind}"
     if "ib_upgrade" in fixturenames:
         return "ib-trunk"
+    if "ib_release" in fixturenames:
+        return "ib-release"
     return "games"

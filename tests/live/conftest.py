@@ -68,6 +68,10 @@ def pytest_collection_modifyitems(config, items):
     part = os.getenv("NOVATEST_PART")
     if part:
         _select_part(config, items, part)
+        # A part is a job's whole result: on the rig, a run that cannot play is a
+        # failure, not ten skips that leave the job green.
+        if _UNAVAILABLE and os.getenv("NOVATEST_RIG") == "1" and not config.option.collectonly:
+            raise pytest.UsageError(f"cannot play the {part} part: {_UNAVAILABLE}")
     if not _UNAVAILABLE:
         return
     skip = pytest.mark.skip(reason=_UNAVAILABLE)
@@ -209,6 +213,19 @@ def ib_build(request, rig_available):
         pytest.fail(f"IB {kind} {entry.get('ref', '')}: {entry['error']}", pytrace=False)
     return Build(kind=kind, ref=entry["ref"], commit=entry.get("commit", ""),
                  binary=Path(entry["binary"]), version=entry["version"])
+
+
+@pytest.fixture
+def ib_release(rig_available):
+    """current.json's release entry, for a scenario that plays the release alone
+    (rig.parts puts it in the ib-release part). A build that failed is a failure."""
+    from rig.ib_league import builds
+
+    entry = builds().get("release") or {}
+    if "binary" not in entry:
+        pytest.fail(f"IB release {entry.get('ref', '')}: "
+                    f"{entry.get('error', 'no build recorded; run.sh makes them')}", pytrace=False)
+    return entry
 
 
 @pytest.fixture

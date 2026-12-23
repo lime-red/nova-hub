@@ -178,13 +178,10 @@ async def test_a_new_falcons_eye_league_is_set_up_and_made_ready(pristine, hub, 
     assert tree(hub_install("900F")) == before
 
 
-async def test_a_new_immortal_barons_league_is_set_up_and_made_ready(hub, fresh):
+async def test_a_new_immortal_barons_league_is_set_up_and_made_ready(hub, fresh, ib_release):
     from backend.services.game_images import import_ib_image
-    from rig.ib_league import builds
 
-    release = builds().get("release")
-    if not release:
-        pytest.skip("no IB release build on the rig")
+    release = ib_release
     import_ib_image(hub.db, hub.config, Path(release["binary"]), release["ref"])
     hub.db.commit()
 

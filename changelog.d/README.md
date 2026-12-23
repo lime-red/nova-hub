@@ -33,8 +33,16 @@ The order of a release:
    `backend/core/version.py` and `frontend/package.json`, then
    `export_api_docs.py`. Open a PR for it, like any other change, and merge it
    once it's reviewed. Never push the release commit straight to `main`.
+   **Just before merging**, fetch and check whether `main` gained fragments
+   since the branch was cut (`git diff --name-only --diff-filter=A
+   HEAD...origin/main -- changelog.d/`). If it did, remake the release commit on
+   current `origin/main` (rerun the three steps above), push it, and have the
+   PR reviewed again: otherwise those changes ship without their notes.
 2. **Tag the merged commit** (`vX.Y.Z`) on freshly fetched `origin/main`, not
    the branch (the gate refuses a tag that isn't on main), and push the tag.
+   First check that `git ls-tree --name-only <merged-sha>:changelog.d` lists
+   only `README.md`; a leftover fragment means notes are missing from the
+   release section, so fix them in a follow-up PR before tagging.
    It needn't wait for CI: the
    `release` workflow's gate waits for the commit's tests, then builds the
    frontend and runs **`tools/release.sh <tag>`**, which publishes the notes

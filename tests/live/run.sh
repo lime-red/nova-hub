@@ -220,5 +220,7 @@ cd /tmp
 # even -q, hid it, so the plain no-argument invocation documented at the top of
 # this file was the only one that failed. ${args[@]} on an empty array expands
 # to nothing under set -u on bash 4.4+ (the rig is on 5.2).
-exec env NOVATEST_RIG=1 NOVATEST_PART="$part" "$PYTHON" -m pytest "$REPO/tests/live" \
+# PYTHONUNBUFFERED: under the nightly, stdout is a pipe, and a block buffer
+# would hold finished scenarios back from the Actions log.
+exec env NOVATEST_RIG=1 NOVATEST_PART="$part" PYTHONUNBUFFERED=1 "$PYTHON" -m pytest "$REPO/tests/live" \
     -p no:cacheprovider -W ignore::DeprecationWarning "${args[@]}"

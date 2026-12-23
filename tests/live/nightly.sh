@@ -22,6 +22,10 @@ main() {
     local ref="${1:?usage: nightly.sh <ref> <sha> [part]}" sha="${2:?usage: nightly.sh <ref> <sha> [part]}"
     local part="${3:-}" live repo
     local -a part_args=()
+    # One line per scenario as it finishes: the Actions log shows whole lines
+    # only, and -q's row of dots showed nothing for half an hour at a time.
+    # --durations names the slowest, for when a run grows longer.
+    local -a pytest_args=(-v --durations=15)
     live="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     repo="$(cd "$live/../.." && pwd)"
     # Under the rig lock before anything moves: a run started by hand may be
@@ -46,7 +50,7 @@ main() {
 
     git -C "$repo" fetch -q origin
     if [[ "$ref" != main ]]; then
-        exec "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" -q
+        exec "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" "${pytest_args[@]}"
     fi
 
     local branch
@@ -64,7 +68,7 @@ main() {
     # moved on since; that commit gets its own run.
     git -C "$repo" merge -q --ff-only "$sha"
     echo "rig checkout at $(git -C "$repo" log -1 --format='%h %s')" >&2
-    exec "$repo/tests/live/run.sh" --setup "${part_args[@]}" -q
+    exec "$repo/tests/live/run.sh" --setup "${part_args[@]}" "${pytest_args[@]}"
 }
 
 main "$@"

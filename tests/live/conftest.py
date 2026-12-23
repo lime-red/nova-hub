@@ -52,6 +52,14 @@ def _why_not_available():
 _UNAVAILABLE = _why_not_available()
 
 
+def pytest_configure(config):
+    """On the rig, the hub's loguru lines reach pytest's live log (rig/live_log.py)."""
+    if os.getenv("NOVATEST_RIG") == "1":
+        from rig.live_log import bridge_loguru
+
+        bridge_loguru()
+
+
 LIVE_DIR = Path(__file__).resolve().parent
 
 

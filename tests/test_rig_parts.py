@@ -175,3 +175,30 @@ def test_an_unsplit_run_goes_on_to_the_other_games_when_ib_builds_fails(failing_
     result = _script("run.sh", NOVATEST_PYTHON=failing_ib_builds)
     assert result.returncode == 0, result.stderr
     assert "WARNING: rig.ib_builds failed" in result.stderr
+
+
+# -- the hub's loguru lines reach pytest's live log --------------------------------
+
+@pytest.fixture
+def bridged():
+    """The bridge, taken down again so the rest of the unit suite never sees it."""
+    from loguru import logger
+    from rig import live_log
+
+    live_log.bridge_loguru()
+    yield
+    logger.remove(live_log._sink_id)
+    live_log._sink_id = None
+
+
+def test_the_hubs_loguru_lines_reach_stdlib_logging(bridged, caplog):
+    """So nightly.sh's --log-cli-level streams them while a scenario plays."""
+    from backend.logging_config import get_logger
+    from rig.live_log import bridge_loguru
+
+    bridge_loguru()  # a second call adds no second sink
+    with caplog.at_level("INFO"):
+        get_logger(context="processing").info("Found 2 packet(s) to process")
+        get_logger(context="processing").debug("below the bridge's level")
+    assert [r.getMessage() for r in caplog.records] == ["Found 2 packet(s) to process"]
+    assert caplog.records[0].name == __name__

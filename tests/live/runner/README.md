@@ -42,3 +42,9 @@ settings undoes it.
   reach OpenObserve's `ci_runs` like every other workflow, which feeds
   `ci_main_failed` and the `ci_live_rig_not_running` alert (no completed run in 26 h).
 - The dosemu transcripts of a failed run stay on the rig, in `/srv/novatest/logs`.
+- **Cancelling a run** (Actions → the run → Cancel) stops it as a whole: the
+  runner kills the step's shell, and the rig lock (`tests/live/rig_lock.sh`)
+  notices that the shell that started sudo has gone, then stops the run's own
+  session and everything descended from it, TERM first and KILL 10 s later.
+  The lock is free once it has. A TERM that reaches the run through sudo does
+  the same (#310). Over ssh, a dropped connection stops a hand-started run too.

@@ -225,3 +225,20 @@ def test_the_retention_preview_counts_what_the_purge_removes(hub):
         db.close()
     assert preview["refused_files"] == result["refused_files"] == 1
     assert preview["refused_bytes"] == result["refused_bytes"] > 0
+
+
+def test_the_upload_keeps_the_copy_off_the_event_loop(hub, monkeypatch):
+    # It may wait on the board lock behind retention: never on the loop (F4).
+    import asyncio
+    seen = []
+
+    def keep(*a, **k):
+        try:
+            asyncio.get_running_loop()
+            seen.append("on the loop")
+        except RuntimeError:
+            seen.append("in a thread")
+
+    monkeypatch.setattr(refused_uploads, "keep", keep)
+    _collide(hub, SECOND)
+    assert seen == ["in a thread"]

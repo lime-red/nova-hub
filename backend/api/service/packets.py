@@ -1,5 +1,6 @@
 """Service API packet operations"""
 
+import asyncio
 import hashlib
 from datetime import timedelta
 from pathlib import Path
@@ -227,9 +228,12 @@ async def upload_packet(
         logger.warning(f"{normalized_filename} from {client.client_id} collides with packet "
                        f"{previous.id}: same name, different bytes")
         # Kept for whoever asks why (#296). Best effort: never raises, and the
-        # client gets its 409 whatever happens to the copy.
+        # client gets its 409 whatever happens to the copy. In a thread: it
+        # writes files and may wait on the board's lock behind retention, and
+        # neither may hold up the event loop (PR #320 F4).
         config = get_config()
-        refused_uploads.keep(
+        await asyncio.to_thread(
+            refused_uploads.keep,
             config.get("server", {}).get("data_dir", "./data"),
             league=league_id, filename=normalized_filename,
             source=packet_info["source_bbs_index"], dest=packet_info["dest_bbs_index"],

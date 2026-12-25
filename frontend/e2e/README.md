@@ -11,6 +11,13 @@ pages, and never press anything that changes the hub.
 - `smoke.spec.ts` opens every console page and every league page. A page
   fails on a 5xx from the API, an uncaught error or `console.error`, or a
   bounce to `/login`. League pages are screenshotted into `test-results/`.
+- `test-leagues.spec.ts` opens the join form as a sysop with one public and
+  one test league (#291). It answers the page's reads itself (the sign-in, the
+  open leagues, the sysop's applications), so it needs no sysop account and no
+  test league on the hub, and it changes nothing there. It checks the frontend
+  being served, so for a branch, run it against `pnpm exec vite` from the
+  branch: `NOVA_UI_URL=http://localhost:5173`. Vite passes the login through
+  to the dev hub.
 
 ## Running it on novahub-hl
 

@@ -15,6 +15,7 @@ import {
 } from '@/services/api'
 import type { User } from '@/stores/auth'
 import { useCopy } from '@/clipboard'
+import TestLeagueBadge from '@/components/TestLeagueBadge.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -573,6 +574,7 @@ async function handleRemoveAddress(address: FtnAddressInfo) {
                 <label v-for="l in requestableLeagues" :key="l.id" class="league-choice">
                   <input v-model="requestLeagueIds" type="checkbox" :value="l.id" />
                   <span class="font-mono">{{ l.full_id }}</span> {{ l.name }}
+                  <TestLeagueBadge v-if="l.test" explain />
                 </label>
                 <textarea v-model="requestNote" rows="2" maxlength="2000" placeholder="Anything the admin should know (optional)" class="mt-2"></textarea>
                 <button type="submit" class="btn btn-primary btn-sm mt-2">Ask to join</button>

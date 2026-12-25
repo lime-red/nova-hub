@@ -117,7 +117,9 @@ def _recon_fields(league: League) -> dict:
     return {"recon_request": bool(league.recon_request),
             "recon_request_minutes": league.recon_request_minutes or recon_request.DEFAULT_MINUTES,
             "recon_requested_at": league.recon_requested_at,
-            "ib_hub_relay": bool(league.ib_hub_relay)}
+            "ib_hub_relay": bool(league.ib_hub_relay),
+            # Not a recon field, but every league response carries it too.
+            "is_test": bool(league.is_test)}
 
 
 @router.get("/new", response_model=NewLeagueForm, summary="New League's Form")
@@ -751,6 +753,9 @@ async def update_league(
     - `ib_hub_relay`: Immortal Barons only: write the hub's roster line as
       `1 RELAY`, so players see the hub's board only in Travel Times, and the
       hub's game takes no realms (optional). On by default for a new IB league.
+    - `is_test`: a test league, not for the public (optional). The join form
+      labels it "Test" and lists it after the public ones; it can still be
+      applied for.
     - `is_active`: New active status (optional)
 
     **Returns:** Updated league
@@ -769,7 +774,7 @@ async def update_league(
 
     before = {f: getattr(league, f) for f in
               ("name", "description", "hub_fidonet_address", "hub_routes_mail", "is_active",
-               "recon_request", "recon_request_minutes", "ib_hub_relay")}
+               "recon_request", "recon_request_minutes", "ib_hub_relay", "is_test")}
     if request.name is not None:
         league.name = request.name
     if request.description is not None:
@@ -796,6 +801,8 @@ async def update_league(
             raise HTTPException(status_code=400, detail="Marking the hub's board RELAY is "
                                                         "for Immortal Barons leagues only")
         league.ib_hub_relay = request.ib_hub_relay
+    if request.is_test is not None:
+        league.is_test = request.is_test
     if request.is_active is not None:
         if request.is_active and not league.is_active:
             _check_can_enable(league)

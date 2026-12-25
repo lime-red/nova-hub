@@ -71,7 +71,8 @@ def joinable_leagues(db: Session) -> list[League]:
     return (
         db.query(League)
         .filter(League.is_active == True)  # noqa: E712
-        .order_by(League.game_type, League.league_id)
+        # Public leagues first, test leagues after them (#291).
+        .order_by(League.is_test, League.game_type, League.league_id)
         .all()
     )
 

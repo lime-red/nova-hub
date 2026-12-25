@@ -15,6 +15,8 @@ class JoinableLeague(BaseModel):
     full_id: str  # "015B"
     name: str
     game: str  # "BRE"
+    # A test league (#291): the form labels it and the review shows it.
+    test: bool = False
 
 
 class JoinApplicationRequest(BaseModel):
@@ -93,6 +95,7 @@ class LeagueSuggestion(BaseModel):
     full_id: str
     name: str
     hub_address: Optional[str] = None
+    test: bool = False  # a test league (#291)
     bbs_index: int  # suggested: the BBS's index elsewhere, else the lowest free one
     ftn_address: Optional[str] = None  # suggested: an address the BBS already holds
     taken: List[TakenIndex]  # the league's active members

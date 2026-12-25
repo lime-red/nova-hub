@@ -350,6 +350,9 @@ class League(Base):
     # longer be played.
     ib_hub_relay = Column(Boolean, nullable=False, server_default="0",
                           default=lambda ctx: ctx.get_current_parameters().get("game_type") == "I")
+    # A test league, not for the public (#291). Still open to apply for; the
+    # join form labels it and lists it last. Off by default.
+    is_test = Column(Boolean, nullable=False, default=False, server_default="0")
 
     # Relationships
     packets = relationship("Packet", back_populates="league")

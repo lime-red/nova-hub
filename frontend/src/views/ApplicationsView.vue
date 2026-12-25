@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import AppLayout from '@/components/AppLayout.vue'
 import { apiError, applicationsApi, type Application, type ApplicationReview } from '@/services/api'
 import { useCopy } from '@/clipboard'
+import TestLeagueBadge from '@/components/TestLeagueBadge.vue'
 
 // The join queue. Admin only. Approving a join creates the BBS, its owner,
 // addresses and memberships in one go, and hands back a claim link bound to
@@ -14,6 +15,7 @@ interface GrantRow {
   full_id: string
   name: string
   hub_address: string | null
+  test: boolean
   include: boolean
   bbs_index: string
   ftn_address: string
@@ -76,6 +78,7 @@ async function open(id: number) {
       full_id: l.full_id,
       name: l.name,
       hub_address: l.hub_address,
+      test: l.test === true,
       include: true,
       bbs_index: String(l.bbs_index),
       ftn_address: l.ftn_address ?? '',
@@ -288,6 +291,7 @@ function location(a: Application): string {
                     <td><input v-model="g.include" type="checkbox" /></td>
                     <td>
                       <span class="font-mono">{{ g.full_id }}</span> {{ g.name }}
+                      <TestLeagueBadge v-if="g.test" />
                       <div class="text-muted small">
                         Hub {{ g.hub_address || 'address not set: no nodelist until it is' }}
                       </div>

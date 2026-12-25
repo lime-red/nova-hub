@@ -43,7 +43,8 @@ def _league(league: League) -> JoinableLeague:
         game = game_for_letter(league.game_type).code
     except KeyError:
         game = league.game_type
-    return JoinableLeague(id=league.id, full_id=league.full_id, name=league.name, game=game)
+    return JoinableLeague(id=league.id, full_id=league.full_id, name=league.name, game=game,
+                          test=bool(league.is_test))
 
 
 def _response(db: Session, application: Application) -> ApplicationResponse:
@@ -204,6 +205,7 @@ def _suggest(db: Session, application: Application, league: League) -> LeagueSug
         full_id=league.full_id,
         name=league.name,
         hub_address=league.hub_fidonet_address,
+        test=bool(league.is_test),
         bbs_index=index,
         ftn_address=address,
         taken=[TakenIndex(bbs_index=m.bbs_index, bbs_name=m.client.bbs_name,

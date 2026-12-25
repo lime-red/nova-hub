@@ -83,7 +83,9 @@ def test_run_is_a_run_number(value, ok):
 @pytest.fixture
 def nightly(tmp_path):
     """A copy of tests/live with a run.sh that writes its arguments, one per
-    line, to args and exits $FAKE_RC; git is stubbed on PATH."""
+    line, to args and exits $FAKE_RC; git is stubbed on PATH. Asked to
+    --collect, it writes them to collect instead and exits $FAKE_COLLECT_RC.
+    With $FAKE_HUB_LOG it writes a hub transcript under its --basetemp."""
     live = tmp_path / "repo" / "tests" / "live"
     live.mkdir(parents=True)
     for name in ("nightly.sh", "nightly_lib.sh", "rig_lock.sh"):
@@ -91,15 +93,26 @@ def nightly(tmp_path):
     args = tmp_path / "args"
     logs = tmp_path / "logs"
     logs.mkdir()
+    collect = tmp_path / "collect"
     (live / "run.sh").write_text(
         "#!/bin/bash\n"
+        'for a in "$@"; do\n'
+        f'  if [ "$a" = --collect ]; then printf "%s\\n" "$@" > {collect}; exit "${{FAKE_COLLECT_RC:-0}}"; fi\n'
+        '  case "$a" in --basetemp=*) basetemp="${a#--basetemp=}" ;; esac\n'
+        'done\n'
         f'printf "%s\\n" "$@" > {args}\n'
         f'[ -z "$FAKE_TRANSCRIPT" ] || echo transcript > "{logs}/$FAKE_TRANSCRIPT"\n'
+        'if [ -n "$FAKE_HUB_LOG" ]; then\n'
+        '  mkdir -p "$basetemp/test_x0/nova-data/logs/dosemu"\n'
+        '  echo hub > "$basetemp/test_x0/nova-data/logs/dosemu/$FAKE_HUB_LOG"\n'
+        '  echo "$basetemp" > ' + f'{tmp_path / "basetemp"}\n'
+        'fi\n'
         'exit "${FAKE_RC:-0}"\n')
     (live / "run.sh").chmod(0o755)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "git").write_text("#!/bin/sh\nexit 0\n")
+    # On main, nightly.sh checks the checkout is on main before moving it.
+    (bin_dir / "git").write_text('#!/bin/sh\ncase "$*" in *symbolic-ref*) echo main ;; esac\nexit 0\n')
     (bin_dir / "git").chmod(0o755)
 
     def run(*argv, **env):
@@ -108,8 +121,10 @@ def nightly(tmp_path):
         result = subprocess.run(["bash", str(live / "nightly.sh"), *argv], capture_output=True,
                                 text=True, env=full_env, timeout=30)
         recorded = args.read_text().splitlines() if args.exists() else None
+        run.collected = collect.read_text().splitlines() if collect.exists() else None
         return result, recorded
 
+    run.tmp = tmp_path
     return run, logs
 
 
@@ -144,7 +159,8 @@ def test_nightly_passes_select_and_client_on_as_single_words(nightly):
     assert result.returncode == 0, result.stderr
     assert recorded[:5] == ["--setup", "--try", SHA, "--part", "games"]
     assert recorded[5:7] == ["--client", "feat/x"]
-    assert recorded[-2:] == ["-k", "ib and not trunk"]
+    assert recorded[-3:-1] == ["-k", "ib and not trunk"]
+    assert recorded[-1].startswith("--basetemp=")
 
 
 def test_nightly_without_options_passes_neither(nightly):
@@ -154,13 +170,48 @@ def test_nightly_without_options_passes_neither(nightly):
     assert "-k" not in recorded and "--client" not in recorded
 
 
-def test_a_part_with_no_selected_scenario_passes(nightly):
-    """pytest exits 5 when -k picks nothing: with --select, that is a part the
-    chosen scenarios are not in, and its job should not fail."""
+def test_a_part_with_no_selected_scenario_passes_when_another_part_has_it(nightly):
+    """pytest exits 5 when -k picks nothing: with --select, that may be a part
+    the chosen scenarios are not in, and its job should not fail."""
     run, _ = nightly
     result, _ = run("my-branch", SHA, "games", "--select", "ib_league", FAKE_RC="5")
-    assert result.returncode == 0
-    assert "nothing to play here" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert "another part plays it, nothing to play here" in result.stderr
+    # The whole suite was asked, from the same tree, with the same selection.
+    assert run.collected == ["--try", SHA, "--collect", "-k", "ib_league"]
+
+
+def test_on_main_the_check_asks_the_checkout_itself(nightly):
+    run, _ = nightly
+    result, _ = run("main", SHA, "games", "--select", "ib_league", FAKE_RC="5")
+    assert result.returncode == 0, result.stderr
+    assert run.collected == ["--collect", "-k", "ib_league"]
+
+
+def test_a_selection_no_part_holds_fails(nightly):
+    """A mistyped selection must not turn every job green having played
+    nothing (#282 F1)."""
+    run, _ = nightly
+    result, _ = run("my-branch", SHA, "games", "--select", "no_such", FAKE_RC="5",
+                    FAKE_COLLECT_RC="5")
+    assert result.returncode == 1
+    assert "matches no scenario in any part" in result.stderr
+
+
+def test_a_check_that_cannot_run_fails_the_part(nightly):
+    run, _ = nightly
+    result, _ = run("my-branch", SHA, "games", "--select", "x", FAKE_RC="5",
+                    FAKE_COLLECT_RC="3")
+    assert result.returncode == 1
+    assert "could not check" in result.stderr
+
+
+def test_an_unsplit_run_whose_selection_matches_nothing_fails(nightly):
+    run, _ = nightly
+    result, _ = run("my-branch", SHA, "--select", "no_such", FAKE_RC="5")
+    assert result.returncode == 5
+    assert "matches no scenario in the suite" in result.stderr
+    assert run.collected is None
 
 
 def test_no_tests_without_select_still_fails(nightly):
@@ -176,10 +227,34 @@ def test_a_failed_run_keeps_its_transcripts_under_its_run_number(nightly):
     result, _ = run("my-branch", SHA, "games", "--run", "77",
                     FAKE_RC="1", FAKE_TRANSCRIPT="q5a_b900n02_planetary.log")
     assert result.returncode == 1
-    kept = logs / "runs" / "77" / "games"
+    (kept,) = (logs / "runs" / "77" / "games").glob("attempt.*")
     assert (kept / "q5a_b900n02_planetary.log").read_text() == "transcript\n"
     assert not (kept / "old.log").exists()
     assert "kept 1 transcript(s)" in result.stderr
+
+
+def test_a_rerun_keeps_both_attempts(nightly):
+    """A rerun of the workflow has the same run number (#282 F5)."""
+    run, logs = nightly
+    for _ in range(2):
+        result, _ = run("my-branch", SHA, "games", "--run", "79",
+                        FAKE_RC="1", FAKE_TRANSCRIPT="t.log")
+        assert result.returncode == 1
+    attempts = list((logs / "runs" / "79" / "games").glob("attempt.*"))
+    assert len(attempts) == 2
+    assert all((a / "t.log").exists() for a in attempts)
+
+
+def test_a_failed_run_keeps_the_hubs_own_transcripts(nightly):
+    """The scenarios' hubs write theirs under pytest's tmp_path (#282 F4)."""
+    run, logs = nightly
+    result, _ = run("my-branch", SHA, "games", "--run", "80", FAKE_RC="1",
+                    FAKE_HUB_LOG="hub_run.log")
+    assert result.returncode == 1, result.stderr
+    (kept,) = (logs / "runs" / "80" / "games").glob("attempt.*")
+    assert (kept / "pytest" / "test_x0" / "nova-data" / "logs" / "dosemu" / "hub_run.log").exists()
+    # pytest's folder itself is gone afterwards.
+    assert not Path((run.tmp / "basetemp").read_text().strip()).exists()
 
 
 def test_a_passing_run_keeps_nothing(nightly):

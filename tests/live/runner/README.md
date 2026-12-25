@@ -43,8 +43,15 @@ settings undoes it.
   Actions, and its result is the commit's status on the PR. Two inputs:
   - `select`: a pytest `-k` expression, to rerun one scenario after an
     intermittent failure. Each part's job runs it; a part holding none of the
-    chosen scenarios passes and says so.
-  - `client`: the nova-client branch, tag or commit (default `main`).
+    chosen scenarios passes and says so, but if no part holds any, the run
+    fails, so a typo can't pass having played nothing.
+  - `client`: the nova-client branch, tag or commit (default `main`). One
+    that can't be checked out fails the run, rather than testing the client
+    already there.
+
+  A run with either input set is targeted: its release job is named
+  `IB release (targeted)` and skips "IB release tested", because only a full
+  run is the release's deploy gate.
 
   `nightly.sh` refuses either if it falls outside a narrow pattern (letters,
   digits and `_ . - ( ) [ ]`, plus spaces in `select`; never a leading `-`).
@@ -57,8 +64,10 @@ settings undoes it.
   reach OpenObserve's `ci_runs` like every other workflow, which feeds
   `ci_main_failed` and the `ci_live_rig_not_running` alert (no completed run in 26 h).
 - The dosemu transcripts of a failed run are copied to
-  `/srv/novatest/logs/runs/<run number>/<part>/`, where the next run can't
-  overwrite them, and removed after 30 days. The job's failure step lists them.
+  `/srv/novatest/logs/runs/<run number>/<part>/attempt.*/`, where the next run
+  (or a rerun, which keeps the run number) can't overwrite them, and removed
+  after 30 days. The scenarios' own hubs' transcripts, from pytest's temporary
+  folder, are under `pytest/` there. The job's failure step lists them.
 - **Cancelling a run** (Actions → the run → Cancel) stops it as a whole: the
   runner kills the step's shell, and the rig lock (`tests/live/rig_lock.sh`)
   notices that the shell that started sudo has gone, then stops the run's own

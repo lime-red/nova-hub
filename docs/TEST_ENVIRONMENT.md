@@ -534,7 +534,7 @@ What both builds do (v0.2.6, trunk 1084c13):
   venv follows the branch's `uv.lock`, the log is in Actions and the result is
   the commit's status. `select` (a pytest `-k` expression) reruns one scenario,
   `client` picks the nova-client ref. A failed run's transcripts are kept in
-  `/srv/novatest/logs/runs/<run number>/` for 30 days
+  `/srv/novatest/logs/runs/<run number>/<part>/attempt.*/` for 30 days
   (`tests/live/runner/README.md`).
 - **One rig run at a time.** `run.sh` takes `/run/lock/novatest-rig.lock` and
   waits up to an hour for it, so an ssh-started run and the nightly queue.

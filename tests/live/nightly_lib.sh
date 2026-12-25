@@ -42,19 +42,31 @@ nightly_valid_run() {
 }
 
 # Copies every transcript and log written since $3 (seconds since the epoch)
-# to $NIGHTLY_LOGS/runs/<run $1>/<part $2>/, so the next run cannot overwrite
-# them before anyone reads them. A file this user cannot read is reported and
-# skipped; nothing here fails the run.
+# to a new folder under $NIGHTLY_LOGS/runs/<run $1>/<part $2>/, so the next run
+# cannot overwrite them before anyone reads them. Each attempt gets its own
+# folder: a rerun of the workflow keeps its run number. $4, if given, is
+# pytest's --basetemp: the scenarios' hubs keep their own dosemu transcripts
+# under it (nova-data/logs), and those are copied too, under pytest/. A file
+# this user cannot read is reported and skipped; nothing here fails the run.
 nightly_keep_transcripts() {
-    local run="$1" part="$2" since="$3" dest count
-    dest="$NIGHTLY_LOGS/runs/$run/$part"
-    if ! mkdir -p "$dest"; then
-        echo "WARNING: could not create $dest; the transcripts are not kept" >&2
+    local run="$1" part="$2" since="$3" basetemp="${4:-}" dest count
+    if ! mkdir -p "$NIGHTLY_LOGS/runs/$run/$part" \
+            || ! dest=$(mktemp -d "$NIGHTLY_LOGS/runs/$run/$part/attempt.XXXXXXXX"); then
+        echo "WARNING: could not create a folder under $NIGHTLY_LOGS/runs/$run/$part; the transcripts are not kept" >&2
         return 0
     fi
+    chmod 755 "$dest" || true
+    # Its age is what the 30 days count from.
+    touch "$NIGHTLY_LOGS/runs/$run" || true
     ( cd "$NIGHTLY_LOGS" && find . -path ./runs -prune -o -type f -newermt "@$since" -print0 \
         | xargs -0r cp --parents --preserve=timestamps -t "$dest" -- ) \
         || echo "WARNING: some transcripts could not be copied to $dest" >&2
+    if [[ -n "$basetemp" && -d "$basetemp" ]]; then
+        mkdir -p "$dest/pytest" \
+            && ( cd "$basetemp" && find . -path '*/nova-data/logs/*' -type f -print0 \
+                 | xargs -0r cp --parents --preserve=timestamps -t "$dest/pytest" -- ) \
+            || echo "WARNING: some of the hubs' transcripts could not be copied to $dest/pytest" >&2
+    fi
     count=$(find "$dest" -type f | wc -l)
     echo "kept $count transcript(s) of this failed run in $dest" >&2
 }

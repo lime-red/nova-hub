@@ -32,8 +32,8 @@ set -euo pipefail
 main() {
     local usage="usage: nightly.sh <ref> <sha> [part] [--select EXPR] [--client REF] [--run N]"
     local ref="${1:?$usage}" sha="${2:?$usage}"
-    local part="" select="" client="" run="" live repo started rc=0
-    local -a part_args=() run_args=()
+    local part="" select="" client="" run="" live repo started pytest_tmp rc=0
+    local -a part_args=() run_args=() try_args=()
     # The Actions log shows whole lines only, and -q's row of dots showed
     # nothing for half an hour at a time. -v gives each scenario its line; live
     # logging names it as it starts and streams the hub's own INFO lines (batches,
@@ -101,9 +101,15 @@ main() {
     rig_lock "$live/nightly.sh" "$@"
     started=$(date +%s)
     nightly_prune_kept
+    # pytest's own temporary folder, where each scenario's hub keeps its dosemu
+    # transcripts (nova-data/logs): known, so a failed run can keep them too.
+    # Removed by finish(); a run killed outright leaves it in /tmp.
+    pytest_tmp=$(mktemp -d "${TMPDIR:-/tmp}/nightly.XXXXXXXX")
+    pytest_args+=("--basetemp=$pytest_tmp/work")
 
     git -C "$repo" fetch -q origin
     if [[ "$ref" != main ]]; then
+        try_args=(--try "$sha")
         "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" "${run_args[@]}" \
             "${pytest_args[@]}" || rc=$?
         finish "$rc"
@@ -129,18 +135,30 @@ main() {
 }
 
 # Ends the run with run.sh's status $1. Uses main()'s locals (bash's dynamic
-# scope): part, select, run, started.
+# scope): repo, part, select, run, started, pytest_tmp, try_args.
 finish() {
-    local rc="$1"
-    # pytest's 5 is "no tests ran": with --select, a part holding none of the
-    # chosen scenarios. The other parts' jobs run the same selection.
-    if (( rc == 5 )) && [[ -n "$select" ]]; then
-        echo "no scenario of the ${part:-whole} run matches --select '$select': nothing to play here" >&2
-        rc=0
+    local rc="$1" crc=0
+    # pytest's 5 is "no tests ran". With --select in one part, that is fine if
+    # another part holds the chosen scenarios (its job plays them), and a
+    # failure if none does: a mistyped selection must not turn every job green
+    # having played nothing (#282).
+    if (( rc == 5 )) && [[ -n "$select" && -n "$part" ]]; then
+        "$repo/tests/live/run.sh" "${try_args[@]}" --collect -k "$select" >/dev/null || crc=$?
+        case "$crc" in
+            0) echo "no scenario of the $part part matches --select '$select': another part plays it, nothing to play here" >&2
+               rc=0 ;;
+            5) echo "--select '$select' matches no scenario in any part of the suite" >&2
+               rc=1 ;;
+            *) echo "could not check whether another part holds --select '$select' (exit $crc)" >&2
+               rc=1 ;;
+        esac
+    elif (( rc == 5 )) && [[ -n "$select" ]]; then
+        echo "--select '$select' matches no scenario in the suite" >&2
     fi
     if (( rc != 0 )) && [[ -n "$run" ]]; then
-        nightly_keep_transcripts "$run" "${part:-all}" "$started"
+        nightly_keep_transcripts "$run" "${part:-all}" "$started" "$pytest_tmp/work"
     fi
+    if [[ -n "${pytest_tmp:-}" ]]; then rm -rf -- "$pytest_tmp"; fi
     exit "$rc"
 }
 

@@ -184,6 +184,56 @@ def test_an_unsplit_run_goes_on_to_the_other_games_when_ib_builds_fails(failing_
     assert "WARNING: rig.ib_builds failed" in result.stderr
 
 
+@pytest.fixture
+def failing_client(tmp_path, monkeypatch):
+    """An interpreter for run.sh whose rig.nova_client fails (exit 4), with
+    everything else it is asked succeeding; git stubbed as above."""
+    fake = tmp_path / "python"
+    fake.write_text('#!/bin/sh\n'
+                    'case "$*" in *"-m rig.nova_client"*) exit 4 ;; esac\n'
+                    '[ "$1" = - ] && cat >/dev/null\nexit 0\n')
+    fake.chmod(0o755)
+    git = tmp_path / "git"
+    git.write_text("#!/bin/sh\nexit 1\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    return str(fake)
+
+
+@pytest.mark.parametrize("args", [("--part", "ib-release"), ("--part", "ib-trunk"),
+                                  ("--client", "feat/x")])
+def test_a_client_that_cannot_be_had_stops_the_run(failing_client, args):
+    """Otherwise the IB scenarios play the client left from before, and pass,
+    for a client that was never tested (#282 F3)."""
+    result = _script("run.sh", *args, NOVATEST_PYTHON=failing_client)
+    assert result.returncode == 4, result.stderr
+    assert "cannot play with nova-client" in result.stderr
+
+
+def test_an_unsplit_run_on_client_main_goes_on_when_the_client_fails(failing_client):
+    result = _script("run.sh", NOVATEST_PYTHON=failing_client)
+    assert result.returncode == 0, result.stderr
+    assert "WARNING: rig.nova_client failed" in result.stderr
+
+
+def test_collect_lists_the_whole_suite_and_readies_nothing(tmp_path, monkeypatch):
+    """nightly.sh asks it whether any part holds a selection (#282 F1)."""
+    calls = tmp_path / "calls"
+    fake = tmp_path / "python"
+    fake.write_text(f'#!/bin/sh\necho "$NOVATEST_PART|$*" >> {calls}\nexit 5\n')
+    fake.chmod(0o755)
+    git = tmp_path / "git"
+    git.write_text("#!/bin/sh\nexit 1\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    result = _script("run.sh", "--collect", "-k", "no such test", NOVATEST_PYTHON=str(fake))
+    assert result.returncode == 5, result.stderr
+    (line,) = calls.read_text().splitlines()     # no fixture check, no builds
+    part, argv = line.split("|", 1)
+    assert part == ""
+    assert argv.startswith("-m pytest ") and argv.endswith("--collect-only -q -k no such test")
+
+
 # -- the hub's loguru lines reach pytest's live log --------------------------------
 
 @pytest.fixture

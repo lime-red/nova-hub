@@ -54,6 +54,14 @@ _rig_tree() {
 # KILL to whatever is left after the grace period. A game running as a node's
 # user (behind its own sudo, which is in the tree and passes the TERM on) is
 # sent its KILL through sudo as that user, which the rig user may do.
+# Prints those of the pids given that still run. A zombie (state Z) has exited
+# and holds no descriptor, so not the lock either: it counts as gone. In a
+# container whose PID 1 reaps nothing, the killed run's orphans stay zombies
+# for good, and waiting on them never ended (PR #316, CI on a4e1f65).
+_rig_alive() {
+    ps -o pid=,stat= -p "${1// /,}" 2>/dev/null | awk '$2 !~ /^Z/ { print $1 }'
+}
+
 _rig_stop() {
     local sid="$1" pids left i pid uid owner me
     [[ -n "$sid" ]] || return 0
@@ -65,7 +73,7 @@ _rig_stop() {
     # shellcheck disable=SC2086
     kill -TERM $pids 2>/dev/null || true
     for (( i = 0; i < RIG_GRACE_SECS * 4; i++ )); do
-        left=$(ps -o pid= -p "${pids// /,}" 2>/dev/null) || left=""
+        left=$(_rig_alive "$pids")
         [[ -n "${left//[[:space:]]/}" ]] || return 0
         sleep 0.25
     done
@@ -91,7 +99,7 @@ _rig_stop() {
     # goes, and is named every minute; a waiting run's "gave up" names it too.
     i=0
     while :; do
-        left=$(ps -o pid= -p "${pids// /,}" 2>/dev/null) || left=""
+        left=$(_rig_alive "$pids")
         [[ -n "${left//[[:space:]]/}" ]] || return 0
         if (( i % 240 == 0 )); then
             echo "WARNING: still running after KILL; the rig stays locked until they exit:" >&2

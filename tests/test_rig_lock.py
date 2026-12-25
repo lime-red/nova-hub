@@ -190,3 +190,27 @@ def test_a_run_cancelled_while_waiting_for_the_lock_never_starts(tmp_path, relea
     time.sleep(1)
     assert not started.exists()
     assert _lock_is_free(lock)
+
+
+def test_a_zombie_counts_as_gone():
+    # A container whose PID 1 reaps nothing leaves a killed run's orphans as
+    # zombies for good; waiting for them to exit never ended (CI on a4e1f65).
+    zombie = subprocess.Popen(["true"])
+    alive = subprocess.Popen(["sleep", "30"])
+    try:
+        deadline = time.monotonic() + 5
+        while True:  # `true` has exited but is not reaped: state Z
+            stat = subprocess.run(["ps", "-o", "stat=", "-p", str(zombie.pid)],
+                                  capture_output=True, text=True).stdout.strip()
+            if stat.startswith("Z") or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        assert stat.startswith("Z"), stat
+        out = subprocess.run(
+            ["bash", "-c", f'source "{RIG_LOCK_SH}"; _rig_alive "{zombie.pid} {alive.pid}"'],
+            capture_output=True, text=True, check=True).stdout.split()
+        assert out == [str(alive.pid)]
+    finally:
+        alive.kill()
+        alive.wait()
+        zombie.wait()

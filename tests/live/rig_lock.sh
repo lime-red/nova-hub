@@ -86,16 +86,21 @@ _rig_stop() {
         fi
     done
     # KILL is delivered at once, but a process is gone only when it has exited:
-    # wait for that, so the lock is not freed under a dying game. One stuck in
-    # the kernel (state D) can outlast this; it is named, and the lock goes.
-    for (( i = 0; i < RIG_GRACE_SECS * 4; i++ )); do
+    # wait for that, however long, so the lock is never freed under a dying
+    # game. One stuck in the kernel (state D) keeps the rig locked until it
+    # goes, and is named every minute; a waiting run's "gave up" names it too.
+    i=0
+    while :; do
         left=$(ps -o pid= -p "${pids// /,}" 2>/dev/null) || left=""
         [[ -n "${left//[[:space:]]/}" ]] || return 0
+        if (( i % 240 == 0 )); then
+            echo "WARNING: still running after KILL; the rig stays locked until they exit:" >&2
+            # shellcheck disable=SC2086
+            ps -o pid=,user=,stat=,args= -p "$(echo $left | tr ' ' ,)" >&2 || true
+        fi
+        (( i += 1 ))
         sleep 0.25
     done
-    echo "WARNING: still running after KILL:" >&2
-    # shellcheck disable=SC2086
-    ps -o pid=,user=,stat=,args= -p "$(echo $left | tr ' ' ,)" >&2 || true
 }
 
 _rig_ppid() { ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '; }
@@ -174,6 +179,12 @@ rig_lock() {
         fi
     fi
     (( rc == 0 )) || exit "$rc"
+    # Again now the lock is ours: a cancel may have come during the last sleep.
+    # From here on the watchdog looks, from the moment the run starts.
+    if [[ "$(_rig_ppid $$)" != "$parent" || "$(_rig_ppid "$parent")" != "$grand" ]]; then
+        echo "cancelled while waiting for $RIG_LOCK: not starting" >&2
+        exit 143
+    fi
     _rig_run "$lock_fd" "$parent" "$grand" "$@" || rc=$?
     exit "$rc"
 }

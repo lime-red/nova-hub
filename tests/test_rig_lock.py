@@ -155,15 +155,18 @@ def test_a_finished_run_passes_its_status_and_stdin_through(tmp_path):
     assert _lock_is_free(tmp_path / "lock")
 
 
-def test_a_run_cancelled_while_waiting_for_the_lock_never_starts(tmp_path):
+@pytest.mark.parametrize("release_at_once", [False, True])
+def test_a_run_cancelled_while_waiting_for_the_lock_never_starts(tmp_path, release_at_once):
     """F4 on PR #316: the step shell is killed while another run holds the
-    lock. When that run ends, the cancelled one must not start."""
+    lock. When that run ends, the cancelled one must not start, even when the
+    lock frees in the same moment as the cancel (during the poll's sleep)."""
     lock = tmp_path / "lock"
     started = tmp_path / "started"
     script = tmp_path / "locked.sh"
     script.write_text(f"source {RIG_LOCK_SH}\nrig_lock touch {started}\n")
     env = {k: v for k, v in os.environ.items() if k != "NOVATEST_RIG_LOCKED"}
-    env.update(NOVATEST_RIG_LOCK=str(lock), NOVATEST_RIG_WATCH_SECS="0.2")
+    # A long poll, so the cancel and the release both land inside one sleep.
+    env.update(NOVATEST_RIG_LOCK=str(lock), NOVATEST_RIG_WATCH_SECS="1")
     holder = subprocess.Popen(["flock", "-o", str(lock), "sleep", "300"],
                               start_new_session=True)
     try:
@@ -175,9 +178,14 @@ def test_a_run_cancelled_while_waiting_for_the_lock_never_starts(tmp_path):
         assert _wait_until(lambda: "waiting for it" in log.read_text())
         step.kill()
         step.wait()
+        if release_at_once:
+            os.killpg(holder.pid, signal.SIGKILL)
         assert _wait_until(lambda: "cancelled while waiting" in log.read_text())
     finally:
-        os.killpg(holder.pid, signal.SIGKILL)
+        try:
+            os.killpg(holder.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         holder.wait()
     time.sleep(1)
     assert not started.exists()

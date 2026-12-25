@@ -468,8 +468,11 @@ night it lands, not the day it ships. `run.sh` readies both before pytest:
 - `python -m rig.nova_client REF` checks nova-client out at `--client REF`
   (default `main`), detached and forced, like a `--try` tree.
 
+To try a nova-client branch against the IB scenarios, dispatch the live-rig
+workflow with `client` set to it and `select` set to `ib_league` (section 13).
+By hand, for poking at the rig rather than checking a PR:
+
 ```
-ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh -k ib_league'
 ssh novatest-hl 'sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --client my-branch -k ib_league'
 ```
 
@@ -527,6 +530,12 @@ What both builds do (v0.2.6, trunk 1084c13):
   the run is for and runs `run.sh --setup`, so the venv follows `uv.lock` and
   every merge (Renovate's included) is played against the real games within a
   day. A run dispatched on another branch goes through `--try` instead.
+- **A PR's rig check is a dispatch on its branch** (#282), not an ssh run: the
+  venv follows the branch's `uv.lock`, the log is in Actions and the result is
+  the commit's status. `select` (a pytest `-k` expression) reruns one scenario,
+  `client` picks the nova-client ref. A failed run's transcripts are kept in
+  `/srv/novatest/logs/runs/<run number>/<part>/attempt.*/` for 30 days
+  (`tests/live/runner/README.md`).
 - **One rig run at a time.** `run.sh` takes `/run/lock/novatest-rig.lock` and
   waits up to an hour for it, so an ssh-started run and the nightly queue.
 - **The dev box.** On novahub-hl the user timer `nova-dev-sync.timer`

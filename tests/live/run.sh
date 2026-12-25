@@ -37,6 +37,9 @@
 # IB build that part plays, and the nightly runs each part as its own job, so
 # IB trunk failing does not fail the IB release (#306). Without it, all three.
 #
+# --collect lists what the whole suite would play (with -k EXPR, what that
+# selects) and plays nothing.
+#
 # Everything here is leagues 900B, 901B, 900F and 900I on novatest-hl. Nothing in this tree
 # touches a production host or a production league number.
 set -euo pipefail
@@ -58,6 +61,7 @@ fi
 
 build=0
 setup=0
+collect=0
 try_ref=""
 client_ref=main
 part=""
@@ -66,6 +70,7 @@ while (( $# )); do
     case "$1" in
         --build) build=1 ;;
         --setup) setup=1 ;;
+        --collect) collect=1 ;;
         --try)
             [[ $# -ge 2 ]] || { echo "--try needs a branch, tag or commit" >&2; exit 2; }
             try_ref="$2"; shift ;;
@@ -127,6 +132,7 @@ if [[ -n "$try_ref" ]]; then
     echo "trying $try_ref at $(git -C "$tree" log -1 --format='%h %s') in $tree" >&2
     if (( build )); then args=(--build "${args[@]}"); fi
     if (( setup )); then args=(--setup "${args[@]}"); fi
+    if (( collect )); then args=(--collect "${args[@]}"); fi
     args=(--client "$client_ref" "${args[@]}")
     if [[ -n "$part" ]]; then args=(--part "$part" "${args[@]}"); fi
     exec "$tree/tests/live/run.sh" "${args[@]}"
@@ -152,6 +158,16 @@ if (( setup )); then
     fi
     UV_PROJECT_ENVIRONMENT="$(dirname "$(dirname "$PYTHON")")" \
         "$UV" sync --project "$REPO" --frozen --group dev --group rig
+fi
+
+# --collect: only list what the whole suite (every part) would play, with the
+# rest of the arguments (a -k selection, say). Nothing is set up or played:
+# nightly.sh asks this when a part's selection matched nothing, to tell a
+# scenario that lives in another part from one that exists nowhere (#282).
+if (( collect )); then
+    cd /tmp
+    exec env NOVATEST_RIG=1 PYTHONUNBUFFERED=1 "$PYTHON" -m pytest "$REPO/tests/live" \
+        -p no:cacheprovider -W ignore::DeprecationWarning --collect-only -q "${args[@]}"
 fi
 
 # sr_harness drives the games (and brings pyte, its screen emulator), and
@@ -206,7 +222,18 @@ if (( ${#ib_kinds[@]} )); then
         fi
         echo "WARNING: rig.ib_builds failed; the IB scenarios will say why" >&2
     }
-    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.nova_client "$client_ref" ) || echo "WARNING: rig.nova_client failed; the IB scenarios cannot sync" >&2
+    # A client that cannot be checked out leaves the previous one in place, and
+    # the IB scenarios would pass against it. Where that would be a wrong
+    # answer, stop: in a part (the nightly's jobs), or when a client other than
+    # main was asked for (#282).
+    ( cd "$LIVE_DIR" && "$PYTHON" -m rig.nova_client "$client_ref" ) || {
+        rc=$?
+        if [[ -n "$part" || "$client_ref" != main ]]; then
+            echo "rig.nova_client failed (exit $rc): cannot play with nova-client $client_ref" >&2
+            exit "$rc"
+        fi
+        echo "WARNING: rig.nova_client failed; the IB scenarios cannot sync" >&2
+    }
 fi
 
 # pytest is run from /tmp: the repo is read-only to the node users and pytest

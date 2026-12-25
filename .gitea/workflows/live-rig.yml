@@ -15,6 +15,14 @@
 # main. A full run is about 26 minutes, longer when the day's fixtures are
 # rebuilt first.
 #
+# This is how a PR or a Renovate batch is rig-tested (#282): dispatch the
+# workflow on its branch (Actions -> live-rig -> Run workflow, or the API).
+# `select` reruns one scenario (a pytest -k expression) and `client` picks the
+# nova-client ref. Every part's job runs the selection; a part with none of the
+# chosen scenarios passes, saying so, unless no part has any, which fails. The
+# result is the commit's status; a targeted run's release job is named
+# "IB release (targeted)", since it is not the release's gate.
+#
 # Three jobs, one part of the suite each (tests/live/rig/parts.py), so each
 # passes or fails on its own (#306):
 #
@@ -39,10 +47,31 @@ on:
     # so read the result for the version, not for the time of day.
     - cron: "0 3 * * *"
   workflow_dispatch:
+    # Typed by hand, so nightly.sh checks both and refuses anything outside a
+    # narrow pattern (tests/live/nightly_lib.sh). They reach it through env,
+    # never pasted into the script.
+    inputs:
+      select:
+        description: "Only these scenarios: a pytest -k expression, e.g. test_ib_league_reset (empty: all)"
+        required: false
+        default: ""
+      client:
+        description: "nova-client branch, tag or commit the IB scenarios sync with"
+        required: false
+        default: "main"
+
+# What every job passes to nightly.sh. On the nightly schedule the inputs are
+# empty: the whole suite, nova-client main.
+env:
+  RIG_SELECT: ${{ inputs.select }}
+  RIG_CLIENT: ${{ inputs.client }}
 
 jobs:
   ib-release:
-    name: IB release
+    # A targeted dispatch (a select, or a client other than main) plays only
+    # part of the release's scenarios, so it is not the release's deploy gate:
+    # its job, and so the commit status, is named apart (#282).
+    name: ${{ (inputs.select != '' || (inputs.client != '' && inputs.client != 'main')) && 'IB release (targeted)' || 'IB release' }}
     runs-on: novatest
     # The longest: it is the one that rebuilds the day's fixtures, and waits
     # for the rig lock if a hand-started run holds it.
@@ -55,12 +84,21 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          args=(--run "$GITHUB_RUN_NUMBER")
+          if [[ -n "$RIG_SELECT" ]]; then args+=(--select "$RIG_SELECT"); fi
+          if [[ -n "$RIG_CLIENT" ]]; then args+=(--client "$RIG_CLIENT"); fi
           sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" ib-release 2>&1 \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" ib-release "${args[@]}" 2>&1 \
             | tee "${RUNNER_TEMP:-.}/ib-release.log"
 
+      - name: Targeted run, not the release gate
+        if: ${{ always() && (inputs.select != '' || (inputs.client != '' && inputs.client != 'main')) }}
+        run: |
+          echo "targeted run (select '${RIG_SELECT}', client '${RIG_CLIENT:-main}'): it does not test the IB release as a whole"
+
       - name: IB release tested
-        if: always()
+        # Only a full run gates the release.
+        if: ${{ always() && inputs.select == '' && (inputs.client == '' || inputs.client == 'main') }}
         # The one line to read for which release this job played, taken from
         # this job's own log: current.json is shared, and another run on the rig
         # may have rewritten it since. Fails if this job chose no build.
@@ -74,11 +112,13 @@ jobs:
 
       - name: Where the transcripts are
         if: failure()
-        # A failed game run is diagnosed from its dosemu transcript. They stay
-        # on the rig; host mode has no artifact upload.
+        # A failed game run is diagnosed from its dosemu transcript. nightly.sh
+        # copies a failed run's to logs/runs/<run number>/<part>/attempt.*/, kept 30
+        # days, where the next run cannot overwrite them; host mode has no
+        # artifact upload.
         run: |
-          echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
-          ls -t /srv/novatest/logs | head -20 || true
+          echo "this run's transcripts are kept in novatest-hl:/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER/"
+          ls -R "/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER" 2>/dev/null | head -40 || true
 
   games:
     name: BRE and Falcon's Eye
@@ -88,15 +128,19 @@ jobs:
     timeout-minutes: 75
     steps:
       - name: Run the BRE, Falcon's Eye and hub scenarios
+        shell: bash
         run: |
+          args=(--run "$GITHUB_RUN_NUMBER")
+          if [[ -n "$RIG_SELECT" ]]; then args+=(--select "$RIG_SELECT"); fi
+          if [[ -n "$RIG_CLIENT" ]]; then args+=(--client "$RIG_CLIENT"); fi
           sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" games
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" games "${args[@]}"
 
       - name: Where the transcripts are
         if: failure()
         run: |
-          echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
-          ls -t /srv/novatest/logs | head -20 || true
+          echo "this run's transcripts are kept in novatest-hl:/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER/"
+          ls -R "/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER" 2>/dev/null | head -40 || true
 
   ib-trunk:
     name: IB trunk
@@ -106,12 +150,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Run the IB trunk scenarios
+        shell: bash
         run: |
+          args=(--run "$GITHUB_RUN_NUMBER")
+          if [[ -n "$RIG_SELECT" ]]; then args+=(--select "$RIG_SELECT"); fi
+          if [[ -n "$RIG_CLIENT" ]]; then args+=(--client "$RIG_CLIENT"); fi
           sudo -n -u novahub-t /srv/novatest/nova-hub/tests/live/nightly.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" ib-trunk
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" ib-trunk "${args[@]}"
 
       - name: Where the transcripts are
         if: failure()
         run: |
-          echo "dosemu transcripts: novatest-hl:/srv/novatest/logs"
-          ls -t /srv/novatest/logs | head -20 || true
+          echo "this run's transcripts are kept in novatest-hl:/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER/"
+          ls -R "/srv/novatest/logs/runs/$GITHUB_RUN_NUMBER" 2>/dev/null | head -40 || true

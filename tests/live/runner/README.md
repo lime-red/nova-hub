@@ -37,11 +37,37 @@ settings undoes it.
 ## Running it
 
 - Nightly at 03:00 UTC, on main.
-- By hand: Actions → live-rig → Run workflow, on main or a branch.
+- **To rig-test a PR or a Renovate batch, dispatch the workflow on its branch**
+  (Actions → live-rig → Run workflow, or the API's workflow dispatch), not ssh.
+  The run is synced to the branch's `uv.lock` (`--setup --try`), its log is in
+  Actions, and its result is the commit's status on the PR. Two inputs:
+  - `select`: a pytest `-k` expression, to rerun one scenario after an
+    intermittent failure. Each part's job runs it; a part holding none of the
+    chosen scenarios passes and says so, but if no part holds any, the run
+    fails, so a typo can't pass having played nothing.
+  - `client`: the nova-client branch, tag or commit (default `main`). One
+    that can't be checked out fails the run, rather than testing the client
+    already there.
+
+  A run with either input set is targeted: its release job is named
+  `IB release (targeted)` and skips "IB release tested", because only a full
+  run is the release's deploy gate.
+
+  `nightly.sh` refuses either if it falls outside a narrow pattern (letters,
+  digits and `_ . - ( ) [ ]`, plus spaces in `select`; never a leading `-`).
+  Dispatched on a branch, the workflow is the branch's but `nightly.sh` is the
+  rig checkout's (main's), so a change to `nightly.sh` itself can only be
+  tried after it merges.
+- Over ssh (`tests/live/run.sh`, see its header) is for poking at the rig by
+  hand, not for a PR's check: nothing records the result.
 - Results land in gitea's Actions tab and as the commit's status. They also
   reach OpenObserve's `ci_runs` like every other workflow, which feeds
   `ci_main_failed` and the `ci_live_rig_not_running` alert (no completed run in 26 h).
-- The dosemu transcripts of a failed run stay on the rig, in `/srv/novatest/logs`.
+- The dosemu transcripts of a failed run are copied to
+  `/srv/novatest/logs/runs/<run number>/<part>/attempt.*/`, where the next run
+  (or a rerun, which keeps the run number) can't overwrite them, and removed
+  after 30 days. The scenarios' own hubs' transcripts, from pytest's temporary
+  folder, are under `pytest/` there. The job's failure step lists them.
 - **Cancelling a run** (Actions → the run → Cancel) stops it as a whole: the
   runner kills the step's shell, and the rig lock (`tests/live/rig_lock.sh`)
   notices that the shell that started sudo has gone, then stops the run's own

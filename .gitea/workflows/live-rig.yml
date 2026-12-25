@@ -27,8 +27,10 @@
 #   release job.
 #
 # The runner has capacity 1 and every run takes the rig lock, so they run one
-# after another; `needs` puts them in this order, and `always()` runs the next
-# one whatever the last one did.
+# after another; `needs` puts them in this order, and `!cancelled()` runs the
+# next one whether the last one passed or failed, but not after a Cancel: with
+# `always()`, cancelling a run stopped its current part and then started the
+# next (#310, seen on run 4359).
 name: live-rig
 
 on:
@@ -81,7 +83,7 @@ jobs:
   games:
     name: BRE and Falcon's Eye
     needs: ib-release
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: novatest
     timeout-minutes: 75
     steps:
@@ -99,7 +101,7 @@ jobs:
   ib-trunk:
     name: IB trunk
     needs: games
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: novatest
     timeout-minutes: 60
     steps:

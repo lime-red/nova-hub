@@ -38,3 +38,14 @@ def test_rig_and_release_never_cancel_in_progress(name):
     for conc in groups:
         if isinstance(conc, dict):
             assert conc.get("cancel-in-progress") in (None, False), name
+
+
+def test_a_cancelled_live_rig_run_starts_no_later_part():
+    """Each part runs after the last whether it passed or failed, but a Cancel
+    ends the run: always() started the next part anyway (#310, run 4359)."""
+    wf = yaml.safe_load((Path(__file__).resolve().parent.parent
+                         / ".gitea" / "workflows" / "live-rig.yml").read_text())
+    later = {name: job for name, job in wf["jobs"].items() if "needs" in job}
+    assert later, "the parts are chained with needs"
+    for name, job in later.items():
+        assert job.get("if") == "${{ !cancelled() }}", name

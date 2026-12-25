@@ -32,6 +32,7 @@ import fcntl
 import hashlib
 import json
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,13 @@ logger = get_logger(__name__)
 
 SUBDIR = ("packets", "refused")
 KEEP_PER_BOARD = 50
+# How long keep() waits for a board's lock (held by retention, or by another
+# keep) before giving up on the copy. The 409 never waits for longer.
+KEEP_LOCK_WAIT = 10.0
+
+
+class _LockBusy(Exception):
+    pass
 
 
 def board_dir(data_dir: str | Path, league: str, source: str) -> Path:
@@ -50,11 +58,23 @@ def board_dir(data_dir: str | Path, league: str, source: str) -> Path:
 
 
 @contextmanager
-def _board_lock(directory: Path):
-    """Exclusive, across processes, for one league and source board."""
+def _board_lock(directory: Path, wait: float | None = None):
+    """Exclusive, across processes, for one league and source board. With
+    `wait`, gives up after that many seconds by raising _LockBusy."""
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if wait is None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise _LockBusy(directory) from None
+                    time.sleep(0.05)
         try:
             yield
         finally:
@@ -102,11 +122,15 @@ def keep(data_dir: str | Path | None, *, league: str, filename: str, source: str
         if retention_days <= 0 or packet_days <= 0:
             logger.info(f"{filename}: refused copy not kept, retention is off")
             return None
-        with _board_lock(board_dir(data_dir, league, source)):
+        with _board_lock(board_dir(data_dir, league, source), wait=KEEP_LOCK_WAIT):
             return _keep(Path(data_dir), league=league, filename=filename, source=source,
                          dest=dest, content=content, client=client, remote=remote,
                          existing_id=existing_id, existing_checksum=existing_checksum,
                          existing_size=existing_size, now=now or utcnow())
+    except _LockBusy:
+        logger.warning(f"{filename}: refused copy not kept, its board's folder stayed locked "
+                       f"for {KEEP_LOCK_WAIT:g}s (retention running?)")
+        return None
     except Exception as e:  # noqa: BLE001 - best effort, the 409 must stand
         logger.warning(f"{filename}: could not keep the refused copy: {e!r}")
         return None

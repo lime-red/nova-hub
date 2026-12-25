@@ -242,3 +242,32 @@ def test_the_upload_keeps_the_copy_off_the_event_loop(hub, monkeypatch):
     monkeypatch.setattr(refused_uploads, "keep", keep)
     _collide(hub, SECOND)
     assert seen == ["in a thread"]
+
+
+def test_keep_gives_up_on_a_board_locked_too_long(tmp_path, monkeypatch, caplog):
+    # The 409 is never held up for long behind retention (F5).
+    monkeypatch.setattr(refused_uploads, "KEEP_LOCK_WAIT", 0.3)
+    directory = refused_uploads.board_dir(tmp_path, "555I", "02")
+    start = time.monotonic()
+    with refused_uploads._board_lock(directory):
+        assert _keep_one(tmp_path) is None
+    assert 0.25 <= time.monotonic() - start < 3
+    assert list(directory.glob("*.brp")) == []
+    assert _keep_one(tmp_path) is not None  # free again: kept
+
+
+def test_the_upload_hands_back_its_session_before_keeping(hub, monkeypatch):
+    # Waiting on the copy must not hold a pooled database connection (F5): no
+    # session may still be in a transaction while keep() runs.
+    from sqlalchemy.orm.session import _sessions
+    seen = []
+    # The fixture's own setup session may be open throughout: not the request's.
+    before = {id(s) for s in list(_sessions.values()) if s.in_transaction()}
+
+    def keep(*a, **k):
+        seen.append([s for s in list(_sessions.values())
+                     if s.in_transaction() and id(s) not in before])
+
+    monkeypatch.setattr(refused_uploads, "keep", keep)
+    _collide(hub, SECOND)
+    assert seen == [[]]

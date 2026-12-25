@@ -229,12 +229,13 @@ async def upload_packet(
                        f"{previous.id}: same name, different bytes")
         # Kept for whoever asks why (#296). Best effort: never raises, and the
         # client gets its 409 whatever happens to the copy. In a thread: it
-        # writes files and may wait on the board's lock behind retention, and
-        # neither may hold up the event loop (PR #320 F4).
+        # writes files and may wait (a bounded while) on the board's lock
+        # behind retention, and neither may hold up the event loop (PR #320 F4).
+        # The session goes back first, so waiting holds no pooled connection
+        # (F5); nothing was written in it, and only the 409 follows.
         config = get_config()
-        await asyncio.to_thread(
-            refused_uploads.keep,
-            config.get("server", {}).get("data_dir", "./data"),
+        data_dir = config.get("server", {}).get("data_dir", "./data")
+        keep_args = dict(
             league=league_id, filename=normalized_filename,
             source=packet_info["source_bbs_index"], dest=packet_info["dest_bbs_index"],
             content=content, client=client.client_id, remote=_get_client_ip(request),
@@ -242,6 +243,8 @@ async def upload_packet(
             existing_size=previous.file_size,
             retention_days=config.processing.retention_days,
             packet_days=config.processing.packet_retention_days)
+        db.close()
+        await asyncio.to_thread(refused_uploads.keep, data_dir, **keep_args)
         raise HTTPException(
             status_code=409,
             detail=f"The hub already has a different packet named {normalized_filename}",

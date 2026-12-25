@@ -153,3 +153,32 @@ def test_a_finished_run_passes_its_status_and_stdin_through(tmp_path):
     assert result.returncode == 7, result.stderr
     assert result.stdout == "from stdin\n"
     assert _lock_is_free(tmp_path / "lock")
+
+
+def test_a_run_cancelled_while_waiting_for_the_lock_never_starts(tmp_path):
+    """F4 on PR #316: the step shell is killed while another run holds the
+    lock. When that run ends, the cancelled one must not start."""
+    lock = tmp_path / "lock"
+    started = tmp_path / "started"
+    script = tmp_path / "locked.sh"
+    script.write_text(f"source {RIG_LOCK_SH}\nrig_lock touch {started}\n")
+    env = {k: v for k, v in os.environ.items() if k != "NOVATEST_RIG_LOCKED"}
+    env.update(NOVATEST_RIG_LOCK=str(lock), NOVATEST_RIG_WATCH_SECS="0.2")
+    holder = subprocess.Popen(["flock", "-o", str(lock), "sleep", "300"],
+                              start_new_session=True)
+    try:
+        assert _wait_until(lambda: not _lock_is_free(lock))
+        log = tmp_path / "err"
+        with log.open("w") as err:
+            step = subprocess.Popen(["bash", "-c", f"bash -c 'bash {script}; true'; true"],
+                                    env=env, stdout=subprocess.DEVNULL, stderr=err)
+        assert _wait_until(lambda: "waiting for it" in log.read_text())
+        step.kill()
+        step.wait()
+        assert _wait_until(lambda: "cancelled while waiting" in log.read_text())
+    finally:
+        os.killpg(holder.pid, signal.SIGKILL)
+        holder.wait()
+    time.sleep(1)
+    assert not started.exists()
+    assert _lock_is_free(lock)

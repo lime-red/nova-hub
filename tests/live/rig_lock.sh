@@ -85,19 +85,29 @@ _rig_stop() {
             sudo -n -u "$owner" -- kill -KILL "$pid" 2>/dev/null || true
         fi
     done
+    # KILL is delivered at once, but a process is gone only when it has exited:
+    # wait for that, so the lock is not freed under a dying game. One stuck in
+    # the kernel (state D) can outlast this; it is named, and the lock goes.
+    for (( i = 0; i < RIG_GRACE_SECS * 4; i++ )); do
+        left=$(ps -o pid= -p "${pids// /,}" 2>/dev/null) || left=""
+        [[ -n "${left//[[:space:]]/}" ]] || return 0
+        sleep 0.25
+    done
+    echo "WARNING: still running after KILL:" >&2
+    # shellcheck disable=SC2086
+    ps -o pid=,user=,stat=,args= -p "$(echo $left | tr ' ' ,)" >&2 || true
 }
 
 _rig_ppid() { ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '; }
 
 # Runs "$@" in a session of its own, with descriptor $1 (the lock) closed, and
-# returns its status. A TERM, INT or HUP to this shell, or this shell or its
+# returns its status. $2 and $3 are this shell's parent and grandparent as they
+# were when rig_lock started. A TERM, INT or HUP to this shell, or this shell or its
 # parent being orphaned, stops the session first, and this returns (or exits)
 # only once the stop is over.
 _rig_run() {
-    local lock_fd="$1" parent grand rc=0 watch
-    shift
-    parent=$(_rig_ppid $$)
-    grand=$(_rig_ppid "$parent")
+    local lock_fd="$1" parent="$2" grand="$3" rc=0 watch
+    shift 3
     trap '_rig_stop "$_RIG_SID"; exit 143' TERM
     trap '_rig_stop "$_RIG_SID"; exit 130' INT
     trap '_rig_stop "$_RIG_SID"; exit 129' HUP
@@ -130,13 +140,26 @@ _rig_run() {
 rig_lock() {
     [[ -z "${NOVATEST_RIG_LOCKED:-}" ]] || return 0
     export NOVATEST_RIG_LOCKED=1
-    local rc=0 lock_fd
+    local rc=0 lock_fd parent grand deadline
+    # Taken now: a run cancelled while it waits for the lock must not start.
+    parent=$(_rig_ppid $$)
+    grand=$(_rig_ppid "$parent")
     exec {lock_fd}>>"$RIG_LOCK" || exit 1
     flock -n -E 75 "$lock_fd" || rc=$?
     if (( rc == 75 )); then
         echo "another rig run holds $RIG_LOCK; waiting for it (up to an hour)" >&2
-        rc=0
-        flock -w 3600 -E 75 "$lock_fd" || rc=$?
+        # Polled rather than flock -w, to see a cancel (the step shell or sudo
+        # gone) while waiting. A signal ends this shell, which holds nothing yet.
+        deadline=$(( SECONDS + 3600 ))
+        while (( rc == 75 && SECONDS < deadline )); do
+            if [[ "$(_rig_ppid $$)" != "$parent" || "$(_rig_ppid "$parent")" != "$grand" ]]; then
+                echo "cancelled while waiting for $RIG_LOCK: not starting" >&2
+                exit 143
+            fi
+            sleep "$RIG_WATCH_SECS"
+            rc=0
+            flock -n -E 75 "$lock_fd" || rc=$?
+        done
         if (( rc == 75 )); then
             echo "gave up waiting for $RIG_LOCK; the run holding it:" >&2
             local fd pid
@@ -151,6 +174,6 @@ rig_lock() {
         fi
     fi
     (( rc == 0 )) || exit "$rc"
-    _rig_run "$lock_fd" "$@" || rc=$?
+    _rig_run "$lock_fd" "$parent" "$grand" "$@" || rc=$?
     exit "$rc"
 }

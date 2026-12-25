@@ -8,6 +8,17 @@
 # A third argument plays one part of the suite (run.sh --part): ib-release,
 # ib-trunk or games. The workflow runs each as its own job (#306).
 #
+# Options after the ref and sha, from the workflow's dispatch inputs (#282):
+#
+#   --select EXPR   only the scenarios pytest -k EXPR picks. A part with none of
+#                   them passes, saying so, rather than failing on "no tests".
+#   --client REF    the nova-client branch, tag or commit (run.sh --client).
+#   --run N         the workflow's run number. A failed run's transcripts are
+#                   copied to /srv/novatest/logs/runs/N/<part>/ (kept 30 days).
+#
+# Each is checked against a narrow pattern (nightly_lib.sh) and refused with
+# exit 2 otherwise, before the lock is taken or anything is fetched.
+#
 # On main, it moves the rig checkout forward to <sha> (fast-forward only) and
 # runs the suite from it, with --setup so the venv follows the new uv.lock.
 # Anything else (a workflow run dispatched on a branch) runs through --try at
@@ -19,9 +30,10 @@
 set -euo pipefail
 
 main() {
-    local ref="${1:?usage: nightly.sh <ref> <sha> [part]}" sha="${2:?usage: nightly.sh <ref> <sha> [part]}"
-    local part="${3:-}" live repo
-    local -a part_args=()
+    local usage="usage: nightly.sh <ref> <sha> [part] [--select EXPR] [--client REF] [--run N]"
+    local ref="${1:?$usage}" sha="${2:?$usage}"
+    local part="" select="" client="" run="" live repo started rc=0
+    local -a part_args=() run_args=()
     # The Actions log shows whole lines only, and -q's row of dots showed
     # nothing for half an hour at a time. -v gives each scenario its line; live
     # logging names it as it starts and streams the hub's own INFO lines (batches,
@@ -31,29 +43,70 @@ main() {
                           "--log-cli-format=%(levelname)s %(name)s: %(message)s")
     live="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     repo="$(cd "$live/../.." && pwd)"
-    # Under the rig lock before anything moves: a run started by hand may be
-    # playing from this checkout right now. run.sh, exec'd below, keeps it.
-    # shellcheck source=rig_lock.sh
-    source "$live/rig_lock.sh"
-    rig_lock "$live/nightly.sh" "$@"
+    # shellcheck source=nightly_lib.sh
+    source "$live/nightly_lib.sh"
+
+    # The runner may pass anything here through sudo, and a dispatch's inputs
+    # are typed by hand: every argument is checked before the lock is taken.
     if [[ ! "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
         echo "not a commit: $sha" >&2
         exit 2
     fi
-    # The runner may pass anything here through sudo: only a known part goes on.
-    case "$part" in
-        "") ;;
-        ib-release|ib-trunk|games) part_args=(--part "$part") ;;
-        *) echo "not a part: $part (ib-release, ib-trunk or games)" >&2; exit 2 ;;
-    esac
-    if (( $# > 3 )); then
-        echo "usage: nightly.sh <ref> <sha> [part]" >&2
-        exit 2
-    fi
+    local -a rest=("${@:3}")
+    local i=0 arg
+    while (( i < ${#rest[@]} )); do
+        arg="${rest[i]}"
+        case "$arg" in
+            --select|--client|--run)
+                if (( i + 1 >= ${#rest[@]} )); then
+                    echo "$arg needs a value" >&2; echo "$usage" >&2; exit 2
+                fi
+                local value="${rest[i + 1]}"
+                case "$arg" in
+                    --select)
+                        nightly_valid_select "$value" || {
+                            echo "refusing --select '$value': a pytest -k expression of letters, digits, _ . - ( ) [ ] and spaces, not starting with -" >&2
+                            exit 2; }
+                        select="$value" ;;
+                    --client)
+                        nightly_valid_ref "$value" || {
+                            echo "refusing --client '$value': a nova-client branch, tag or commit name, not starting with -" >&2
+                            exit 2; }
+                        client="$value" ;;
+                    --run)
+                        nightly_valid_run "$value" || {
+                            echo "refusing --run '$value': a workflow run number" >&2
+                            exit 2; }
+                        run="$value" ;;
+                esac
+                (( i += 2 )); continue ;;
+            ib-release|ib-trunk|games)
+                if [[ -n "$part" || $i -ne 0 ]]; then
+                    echo "$usage" >&2; exit 2
+                fi
+                part="$arg"; part_args=(--part "$part") ;;
+            *) echo "not a part or option: $arg (ib-release, ib-trunk or games; --select, --client, --run)" >&2
+               echo "$usage" >&2
+               exit 2 ;;
+        esac
+        (( i += 1 ))
+    done
+    if [[ -n "$client" ]]; then run_args+=(--client "$client"); fi
+    if [[ -n "$select" ]]; then pytest_args+=(-k "$select"); fi
+
+    # Under the rig lock before anything moves: a run started by hand may be
+    # playing from this checkout right now. run.sh, run below, inherits it.
+    # shellcheck source=rig_lock.sh
+    source "$live/rig_lock.sh"
+    rig_lock "$live/nightly.sh" "$@"
+    started=$(date +%s)
+    nightly_prune_kept
 
     git -C "$repo" fetch -q origin
     if [[ "$ref" != main ]]; then
-        exec "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" "${pytest_args[@]}"
+        "$repo/tests/live/run.sh" --setup --try "$sha" "${part_args[@]}" "${run_args[@]}" \
+            "${pytest_args[@]}" || rc=$?
+        finish "$rc"
     fi
 
     local branch
@@ -71,7 +124,24 @@ main() {
     # moved on since; that commit gets its own run.
     git -C "$repo" merge -q --ff-only "$sha"
     echo "rig checkout at $(git -C "$repo" log -1 --format='%h %s')" >&2
-    exec "$repo/tests/live/run.sh" --setup "${part_args[@]}" "${pytest_args[@]}"
+    "$repo/tests/live/run.sh" --setup "${part_args[@]}" "${run_args[@]}" "${pytest_args[@]}" || rc=$?
+    finish "$rc"
+}
+
+# Ends the run with run.sh's status $1. Uses main()'s locals (bash's dynamic
+# scope): part, select, run, started.
+finish() {
+    local rc="$1"
+    # pytest's 5 is "no tests ran": with --select, a part holding none of the
+    # chosen scenarios. The other parts' jobs run the same selection.
+    if (( rc == 5 )) && [[ -n "$select" ]]; then
+        echo "no scenario of the ${part:-whole} run matches --select '$select': nothing to play here" >&2
+        rc=0
+    fi
+    if (( rc != 0 )) && [[ -n "$run" ]]; then
+        nightly_keep_transcripts "$run" "${part:-all}" "$started"
+    fi
+    exit "$rc"
 }
 
 main "$@"

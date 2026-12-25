@@ -184,6 +184,13 @@ def force_packet(league: League, node: Node, kind: str = "REQUEST",
     return _run_until(league, node, "OUTBOUND", f"{tag}_outbound", date, PACKED)
 
 
+def pack_outbound(league: League, node: Node, tag: str = "pack", date: str = None) -> Path:
+    """Run OUTBOUND alone: pack whatever traffic the game still holds into a
+    packet. Raises if the game printed no "Outbound mail for" in two tries,
+    which is also what it does when it holds nothing."""
+    return _run_until(league, node, "OUTBOUND", tag, date, PACKED)
+
+
 # What each step prints when it has done its job, the same in BRE and FE. A run
 # that never got going prints the dosemu banner and nothing of the game's (#201).
 QUEUED = {"REQUEST": b"recon requests created", "RECON": b"Global recons created"}

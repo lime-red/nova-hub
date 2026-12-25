@@ -21,12 +21,18 @@ retention removes it.
   is not on offer.
 - Best effort: keep() never raises. A failure is logged, and the client still
   gets its 409.
+- One board's folder is changed under its own lock (`.lock`, flock), by keep()
+  and by the retention pass alike, so retention can't delete a copy that is
+  being seen again. Under that lock, a body left without its record (a record
+  write that failed) and temp files of an interrupted write are swept away.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,6 +47,36 @@ KEEP_PER_BOARD = 50
 
 def board_dir(data_dir: str | Path, league: str, source: str) -> Path:
     return Path(data_dir).joinpath(*SUBDIR, league.upper(), source.upper())
+
+
+@contextmanager
+def _board_lock(directory: Path):
+    """Exclusive, across processes, for one league and source board."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _sweep_incomplete(directory: Path) -> tuple[int, int]:
+    """Under the board lock: remove temp files and bodies with no record.
+    Returns (bodies, bytes) removed."""
+    bodies = freed = 0
+    for tmp in directory.glob(".*.part"):
+        tmp.unlink(missing_ok=True)
+    for body in directory.glob("*.brp"):
+        if not body.with_suffix(".json").exists():
+            try:
+                size = body.stat().st_size
+                body.unlink()
+            except FileNotFoundError:
+                continue
+            bodies += 1
+            freed += size
+    return bodies, freed
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -66,10 +102,11 @@ def keep(data_dir: str | Path | None, *, league: str, filename: str, source: str
         if retention_days <= 0 or packet_days <= 0:
             logger.info(f"{filename}: refused copy not kept, retention is off")
             return None
-        return _keep(Path(data_dir), league=league, filename=filename, source=source,
-                     dest=dest, content=content, client=client, remote=remote,
-                     existing_id=existing_id, existing_checksum=existing_checksum,
-                     existing_size=existing_size, now=now or utcnow())
+        with _board_lock(board_dir(data_dir, league, source)):
+            return _keep(Path(data_dir), league=league, filename=filename, source=source,
+                         dest=dest, content=content, client=client, remote=remote,
+                         existing_id=existing_id, existing_checksum=existing_checksum,
+                         existing_size=existing_size, now=now or utcnow())
     except Exception as e:  # noqa: BLE001 - best effort, the 409 must stand
         logger.warning(f"{filename}: could not keep the refused copy: {e!r}")
         return None
@@ -80,6 +117,7 @@ def _keep(data_dir: Path, *, league, filename, source, dest, content, client, re
     sha = hashlib.sha256(content).hexdigest()
     directory = board_dir(data_dir, league, source)
     directory.mkdir(parents=True, exist_ok=True)
+    _sweep_incomplete(directory)
     record_path = directory / f"{sha}.json"
     body_path = directory / f"{sha}.brp"
     stamp = now.isoformat(timespec="seconds")
@@ -111,7 +149,12 @@ def _keep(data_dir: Path, *, league, filename, source, dest, content, client, re
         "existing_sha256": existing_checksum,
         "body": body_path.name,
     }
-    _write_atomic(record_path, json.dumps(record, indent=1).encode())
+    try:
+        _write_atomic(record_path, json.dumps(record, indent=1).encode())
+    except Exception:
+        # No record, no body: neither the cap nor retention would ever see it.
+        body_path.unlink(missing_ok=True)
+        raise
     logger.warning(
         f"{filename} from {client} ({remote}) collides with packet {existing_id}: "
         f"kept {len(content)} bytes sha256 {sha[:12]} beside the hub's "
@@ -140,23 +183,59 @@ def _remove(record_path: Path) -> int:
     return freed
 
 
+def _cutoff_ts(cutoff: datetime) -> float:
+    # Rows are stamped with naive UTC (utcnow()); file times are epoch.
+    return (cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def purge_refused(data_dir: str | Path | None, cutoff: datetime | None) -> tuple[int, int]:
-    """Remove kept copies last seen before `cutoff`. Returns (copies, bytes).
-    A cutoff of None (packet retention off) removes nothing."""
+    """Remove kept copies last seen before `cutoff`, and any body left without
+    its record. Returns (files, bytes): a copy counts once. A cutoff of None
+    (packet retention off) removes nothing."""
     if not data_dir or cutoff is None:
         return 0, 0
     root = Path(data_dir).joinpath(*SUBDIR)
     if not root.is_dir():
         return 0, 0
-    # Rows are stamped with naive UTC (utcnow()); file times are epoch.
-    cutoff_ts = (cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=timezone.utc)).timestamp()
+    cutoff_ts = _cutoff_ts(cutoff)
     copies = freed = 0
-    for record_path in root.glob("*/*/*.json"):
+    for directory in sorted(p for p in root.glob("*/*") if p.is_dir()):
         try:
-            if record_path.stat().st_mtime >= cutoff_ts:
-                continue
-            freed += _remove(record_path)
-            copies += 1
+            with _board_lock(directory):
+                swept, swept_bytes = _sweep_incomplete(directory)
+                copies += swept
+                freed += swept_bytes
+                for record_path in directory.glob("*.json"):
+                    try:
+                        if record_path.stat().st_mtime >= cutoff_ts:
+                            continue
+                    except FileNotFoundError:
+                        continue
+                    freed += _remove(record_path)
+                    copies += 1
         except OSError as e:
-            logger.warning(f"retention: could not remove kept copy {record_path}: {e}")
+            logger.warning(f"retention: could not clear kept copies in {directory}: {e}")
     return copies, freed
+
+
+def preview_refused(data_dir: str | Path | None, cutoff: datetime | None) -> tuple[int, int]:
+    """What purge_refused would remove, without removing it: (files, bytes)."""
+    if not data_dir or cutoff is None:
+        return 0, 0
+    root = Path(data_dir).joinpath(*SUBDIR)
+    if not root.is_dir():
+        return 0, 0
+    cutoff_ts = _cutoff_ts(cutoff)
+    count = total = 0
+    for body in root.glob("*/*/*.brp"):  # a body without a record would go too
+        record = body.with_suffix(".json")
+        try:
+            if record.exists() and record.stat().st_mtime >= cutoff_ts:
+                continue
+            total += body.stat().st_size
+            if record.exists():
+                total += record.stat().st_size
+            count += 1
+        except OSError:
+            continue
+    return count, total

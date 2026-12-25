@@ -221,7 +221,11 @@ class RetentionService:
             ProcessingRunFile.created_at < cutoff).scalar() or 0
         run_cutoff = self.run_cutoff()
         runs = self._aged_runs(run_cutoff).count() if run_cutoff else 0
+        refused_files, refused_bytes = refused_uploads.preview_refused(
+            self.data_dir, self.packet_cutoff())
         return {
+            "refused_files": refused_files,
+            "refused_bytes": refused_bytes,
             "enabled": True,
             "retention_days": self.retention_days,
             "cutoff": cutoff,
@@ -294,6 +298,7 @@ class RetentionService:
             "packet_days": self.packet_days,
             "packet_rows": packet_rows,
             "refused_files": refused_files,
+            "refused_bytes": refused_bytes,
             "file_rows": file_rows,
             "run_days": self.run_days,
             "runs_rolled_up": runs,

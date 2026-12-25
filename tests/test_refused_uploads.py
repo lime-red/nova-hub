@@ -146,3 +146,82 @@ def test_keep_never_raises(tmp_path, monkeypatch):
                                 content=b"x", client="c", remote="r", existing_id=1,
                                 existing_checksum=None, existing_size=None,
                                 retention_days=30, packet_days=14) is None
+
+
+def _keep_one(data_dir, content=b"body", filename="N"):
+    return refused_uploads.keep(data_dir, league="555I", filename=filename, source="02",
+                                dest="03", content=content, client="c", remote="r",
+                                existing_id=1, existing_checksum="x", existing_size=1,
+                                retention_days=30, packet_days=14)
+
+
+def test_a_record_that_cannot_be_written_takes_its_body_with_it(tmp_path, monkeypatch):
+    real = refused_uploads._write_atomic
+
+    def no_records(path, data):
+        if path.suffix == ".json":
+            raise OSError(28, "No space left on device")
+        real(path, data)
+
+    monkeypatch.setattr(refused_uploads, "_write_atomic", no_records)
+    assert _keep_one(tmp_path) is None  # logged, never raised
+    directory = refused_uploads.board_dir(tmp_path, "555I", "02")
+    assert list(directory.glob("*.brp")) == []
+
+
+def test_bodies_without_records_are_swept_by_the_next_keep_and_by_retention(tmp_path):
+    from datetime import timedelta
+    from backend.core.clock import utcnow
+    directory = refused_uploads.board_dir(tmp_path, "555I", "02")
+    directory.mkdir(parents=True)
+    (directory / ("a" * 64 + ".brp")).write_bytes(b"orphan")
+    (directory / ".x.brp.123.part").write_bytes(b"half")
+    _keep_one(tmp_path)
+    assert sorted(p.suffix for p in directory.iterdir() if p.name != ".lock") == [".brp", ".json"]
+
+    (directory / ("b" * 64 + ".brp")).write_bytes(b"orphan2")
+    # Fresh, but without a record nothing would ever remove it: retention does.
+    assert refused_uploads.preview_refused(tmp_path, utcnow() - timedelta(days=14)) == (1, 7)
+    assert refused_uploads.purge_refused(tmp_path, utcnow() - timedelta(days=14)) == (1, 7)
+    assert len(list(directory.glob("*.brp"))) == 1  # the recorded one stays
+
+
+def test_retention_waits_for_a_keep_under_way_on_the_same_board(tmp_path):
+    """The age check and the removal happen under the board lock, so a copy
+    seen again meanwhile is judged by its new time, not deleted."""
+    import threading
+    from datetime import timedelta
+    from backend.core.clock import utcnow
+    _keep_one(tmp_path)
+    directory = refused_uploads.board_dir(tmp_path, "555I", "02")
+    record = next(directory.glob("*.json"))
+    aged = time.time() - 20 * 86400
+    os.utime(record, (aged, aged))
+
+    result = {}
+    with refused_uploads._board_lock(directory):
+        t = threading.Thread(target=lambda: result.setdefault(
+            "purged", refused_uploads.purge_refused(tmp_path, utcnow() - timedelta(days=14))))
+        t.start()
+        time.sleep(0.3)
+        assert t.is_alive()        # blocked on the lock
+        os.utime(record, None)     # seen again while retention waited
+    t.join(5)
+    assert result["purged"] == (0, 0)
+    assert record.exists() and record.with_suffix(".brp").exists()
+
+
+def test_the_retention_preview_counts_what_the_purge_removes(hub):
+    _collide(hub, SECOND)
+    for record in (hub["data"] / "packets" / "refused").rglob("*.json"):
+        aged = time.time() - 20 * 86400
+        os.utime(record, (aged, aged))
+    db = hub["Session"]()
+    try:
+        service = RetentionService(db, 30, data_dir=hub["data"], packet_days=14)
+        preview = service.preview()
+        result = service.purge()
+    finally:
+        db.close()
+    assert preview["refused_files"] == result["refused_files"] == 1
+    assert preview["refused_bytes"] == result["refused_bytes"] > 0

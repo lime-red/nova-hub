@@ -58,6 +58,9 @@ def _report(result: dict, verb: str) -> None:
     if "packet_files" in result:
         print(f"  {'Immortal Barons packet files':<32} {result['packet_files']:>8} files "
               f"{_mb(result['packet_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
+    if "refused_files" in result:
+        print(f"  {'refused uploads kept (#296)':<32} {result['refused_files']:>8} files "
+              f"{_mb(result['refused_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
 
 
 def main() -> int:

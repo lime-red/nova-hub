@@ -20,6 +20,7 @@ import getpass
 import hashlib
 import shutil
 import subprocess
+import warnings
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -307,7 +308,8 @@ def items(packet: bytes):
     try:
         return [(r.name, r.src, r.dst) for r in bre_packet.parse(packet)]
     except bre_packet.PacketFormatError as e:
-        return [f"unreadable: {e}"]
+        # Unknown is not "no message": stop rather than reason from it (F5).
+        pytest.fail(f"cannot read a BRE packet's records: {e}", pytrace=False)
 
 
 def send_seen(hub, index: int) -> dict:
@@ -320,9 +322,10 @@ def send_seen(hub, index: int) -> dict:
     return seen
 
 
-def _has_message(seen: dict, src: int) -> bool:
-    return any(item[:2] == ("Message", src) for records in seen.values() for item in records
-               if isinstance(item, tuple))
+def _has_message(seen: dict, src: int, dst: int) -> bool:
+    """A Message record from `src` addressed to `dst`: BRE writes one per
+    destination, so a copy for the hub says nothing about node 03's (F1)."""
+    return any(item == ("Message", src, dst) for records in seen.values() for item in records)
 
 
 def download(hub, index: int):
@@ -379,7 +382,7 @@ async def test_a_new_league_plays_a_round_with_its_members(pristine, hub, member
     assert played["turns_played"] == 1 and played["rc"] == 0
     sent2 = send_seen(hub, 2)
     assert f"{ROUND.league_id.lower()}0201.001" in sent2, sent2
-    if not _has_message(sent2, 2):
+    if not _has_message(sent2, 2, 3):
         # Now and then node 02's message is not in the packet its visit wrote
         # (#280): the save can come after the game has packed its outbound.
         # Have the game pack what it still holds, and take that packet too. If
@@ -387,11 +390,17 @@ async def test_a_new_league_plays_a_round_with_its_members(pristine, hub, member
         try:
             node_rig.pack_outbound(ROUND, NODES[2], tag="newleague2_repack")
         except RuntimeError as e:
-            pytest.fail(f"node 02's message is not in its packet {sent2}, and "
-                        f"OUTBOUND packed nothing more (#280):\n{e}")
+            # Also what a dud run looks like, so this cannot say which (F2).
+            pytest.fail(f"node 02's packets {sent2} hold no message for node 03, and OUTBOUND "
+                        f"packed nothing more: either the game holds none, or OUTBOUND did "
+                        f"not run (#280):\n{e}")
         sent2.update(send_seen(hub, 2))
-        assert _has_message(sent2, 2), (
-            f"node 02 never packed its IP message (#280): {sent2}")
+        assert _has_message(sent2, 2, 3), (
+            f"node 02 never packed its IP message for node 03 (#280): {sent2}")
+        # The rare case #280 is after: say so in the run's output (F3).
+        warnings.warn(pytest.PytestWarning(
+            f"#280: node 02's first packet lacked its message for node 03; a second "
+            f"OUTBOUND packed it: {sent2}"))
     await hub.process()
     run = hub.last_run()
     assert run.status == "completed", f"run {run.status}: {run.error_message}"
@@ -410,8 +419,10 @@ async def test_a_new_league_plays_a_round_with_its_members(pristine, hub, member
     # what the hub wrote for node 03 (#280).
     hub_for_3 = {n: items((hub.data_dir / "packets" / "outbound" / n).read_bytes())
                  for n in for_3}
+    hub_moved = hub.transcript(run).moved()
     assert {("in", "Message", 2, 3), ("in", "Player List", 2, 3)} <= moved, (
-        f"node 03 took in {moved}\nnode 02 sent {sent2}\nthe hub wrote for 03 {hub_for_3}")
+        f"node 03 took in {moved}\nnode 02 sent {sent2}\nthe hub wrote for 03 {hub_for_3}"
+        f"\nthe hub's game moved {hub_moved}")
     seen = player.visit(ROUND, NODES[3], realm="Node Three", turns=1, tag="newleague3")
     assert MESSAGE in seen["turn_text"], seen["turn_text"][:3000]
 

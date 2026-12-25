@@ -185,6 +185,22 @@ sudo systemctl enable nova-hub
 sudo systemctl start nova-hub
 ```
 
+### After a deploy: the log check
+
+Once the hub has restarted, check its log with the script, not an inline grep:
+
+```bash
+# on the host
+~/nova-hub/deploy/check-logs.sh --since "02:29:45"
+# or from your machine, grepping locally
+ssh novahub-vtr journalctl -u nova-hub --since "02:29:45" --no-pager | deploy/check-logs.sh -
+```
+
+It exits 0 when there are no error lines, 1 when there are (showing the last
+20), and 2 if the journal could not be read. Never type the error pattern into
+an ssh command: tailscaled logs every ssh command line to the host's journal,
+where the `novahub_vtr_error_logs` alert sees the pattern as an error (#283).
+
 ### Reverse Proxy (Caddy)
 
 ```

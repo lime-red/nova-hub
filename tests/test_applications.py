@@ -495,3 +495,58 @@ def test_the_stage_follows_the_node(hub):
     db.commit()
     assert applications.stage(db, client) == "active"
     assert applications.stage(db, client, now=utcnow() + timedelta(days=3)) == "first_upload"
+
+
+# --- test leagues (#291) -------------------------------------------------------
+
+def test_a_league_starts_public_and_the_form_says_so(hub):
+    hub.act_as(hub.alice)
+    leagues = hub.client.get(f"{APPS}/leagues").json()
+    assert [lg["test"] for lg in leagues] == [False, False]
+    hub.act_as(hub.admin)
+    assert hub.client.get(f"{API}/leagues/{hub.bre.id}").json()["is_test"] is False
+
+
+def test_only_an_admin_marks_a_test_league(hub):
+    hub.act_as(hub.alice)
+    refused = hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"is_test": True})
+    assert refused.status_code == 403, refused.text
+    hub.db.expire_all()
+    assert hub.db.get(League, hub.bre.id).is_test is False
+
+    hub.act_as(hub.admin)
+    response = hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"is_test": True})
+    assert response.status_code == 200, response.text
+    assert response.json()["is_test"] is True
+    assert "league.updated" in actions(hub.db)
+    listed = {lg["full_id"]: lg["is_test"] for lg in hub.client.get(f"{API}/leagues").json()}
+    assert listed["015B"] is True and listed["013F"] is False
+
+
+def test_an_unrelated_update_leaves_the_test_mark(hub):
+    hub.act_as(hub.admin)
+    hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"is_test": True})
+    hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"name": "BRE 015 renamed"})
+    assert hub.client.get(f"{API}/leagues/{hub.bre.id}").json()["is_test"] is True
+
+
+def test_the_form_labels_test_leagues_and_lists_them_last(hub):
+    hub.act_as(hub.admin)
+    hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"is_test": True})
+    hub.act_as(hub.alice)
+    leagues = hub.client.get(f"{APPS}/leagues").json()
+    # 015B sorted before 013F by game until it became a test league.
+    assert [(lg["full_id"], lg["test"]) for lg in leagues] == [("013F", False), ("015B", True)]
+
+
+def test_a_test_league_can_still_be_applied_for_and_the_review_shows_it(hub):
+    hub.act_as(hub.admin)
+    hub.client.put(f"{API}/leagues/{hub.bre.id}", json={"is_test": True})
+    response = apply(hub)
+    assert response.status_code == 200, response.text
+    assert {lg["full_id"]: lg["test"] for lg in response.json()["leagues"]} == \
+        {"015B": True, "013F": False}
+
+    hub.act_as(hub.admin)
+    review = hub.client.get(f"{APPS}/{response.json()['id']}").json()
+    assert {lg["full_id"]: lg["test"] for lg in review["leagues"]} == {"015B": True, "013F": False}

@@ -37,6 +37,10 @@ const editReconRequest = ref(false)
 const editReconHours = ref(6)
 // Immortal Barons: the roster marks the hub's board RELAY (#243).
 const editHubRelay = ref(false)
+const editIsTest = ref(false)
+// As the dialog opened: is_test is sent only if the admin changed it, so a
+// stale dialog saving something else can't undo a mark made meanwhile (#291).
+const originalIsTest = ref(false)
 const deleteConfirmInput = ref('')
 const selectedClientId = ref<number | null>(null)
 const newBbsIndex = ref('')
@@ -209,6 +213,8 @@ function openEditModal() {
     editReconRequest.value = leaguesStore.currentLeague.recon_request === true
     editReconHours.value = (leaguesStore.currentLeague.recon_request_minutes ?? 360) / 60
     editHubRelay.value = leaguesStore.currentLeague.ib_hub_relay === true
+    originalIsTest.value = leaguesStore.currentLeague.is_test === true
+    editIsTest.value = originalIsTest.value
     leaguesStore.clearError()
     showEditModal.value = true
   }
@@ -220,6 +226,7 @@ async function handleEdit() {
     description: editDescription.value,
     hub_fidonet_address: editHubFidonet.value,
     hub_routes_mail: editHubRoutesMail.value,
+    ...(editIsTest.value !== originalIsTest.value ? { is_test: editIsTest.value } : {}),
     ...(isImmortalBarons.value ? { ib_hub_relay: editHubRelay.value } : {
       recon_request: editReconRequest.value,
       recon_request_minutes: Math.round(editReconHours.value * 60),
@@ -873,6 +880,17 @@ async function handleDelete() {
                   between leagues. The hub has no client record, so its nodes.dat
                   entry comes from here. Nodelist generation is blocked while this
                   is empty, which leaves the existing nodelist in place.
+                </small>
+              </div>
+              <div class="form-group">
+                <label class="checkbox-label">
+                  <input v-model="editIsTest" type="checkbox" />
+                  <span>Test league</span>
+                </label>
+                <small class="form-hint">
+                  Not for the public. Sysops can still apply for it, but the join form
+                  labels it "Test" ("For testing. It may be reset without notice.") and
+                  lists it after the public leagues.
                 </small>
               </div>
               <div v-if="isImmortalBarons" class="form-group">

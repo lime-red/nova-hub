@@ -15,6 +15,7 @@ export interface League {
   recon_request_minutes?: number
   recon_requested_at?: string | null
   ib_hub_relay?: boolean
+  is_test?: boolean
   is_active: boolean
   member_count: number
 }
@@ -66,6 +67,7 @@ export interface LeagueDetail {
   recon_request_minutes?: number
   recon_requested_at?: string | null
   ib_hub_relay?: boolean
+  is_test?: boolean
   ib_hub_players?: string[]   // IB, admins only: realms on the hub's own board
   dosemu_path?: string
   game_executable?: string
@@ -175,6 +177,7 @@ export const useLeaguesStore = defineStore('leagues', () => {
     recon_request?: boolean
     recon_request_minutes?: number
     ib_hub_relay?: boolean
+  is_test?: boolean
     is_active?: boolean
   }): Promise<boolean> {
     loading.value = true

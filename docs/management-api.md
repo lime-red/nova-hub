@@ -2589,6 +2589,9 @@ Update a league (admin only)
 - `ib_hub_relay`: Immortal Barons only: write the hub's roster line as
   `1 RELAY`, so players see the hub's board only in Travel Times, and the
   hub's game takes no realms (optional). On by default for a new IB league.
+- `is_test`: a test league, not for the public (optional). The join form
+  labels it "Test" and lists it after the public ones; it can still be
+  applied for.
 - `is_active`: New active status (optional)
 
 **Returns:** Updated league

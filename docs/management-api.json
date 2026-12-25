@@ -3399,6 +3399,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "test": {
+            "default": false,
+            "title": "Test",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3643,6 +3648,11 @@
           },
           "is_active": {
             "title": "Is Active",
+            "type": "boolean"
+          },
+          "is_test": {
+            "default": false,
+            "title": "Is Test",
             "type": "boolean"
           },
           "league_id": {
@@ -3996,6 +4006,11 @@
           },
           "is_active": {
             "title": "Is Active",
+            "type": "boolean"
+          },
+          "is_test": {
+            "default": false,
+            "title": "Is Test",
             "type": "boolean"
           },
           "league_id": {
@@ -4398,6 +4413,11 @@
             },
             "title": "Taken",
             "type": "array"
+          },
+          "test": {
+            "default": false,
+            "title": "Test",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4489,6 +4509,17 @@
               }
             ],
             "title": "Is Active"
+          },
+          "is_test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Test"
           },
           "name": {
             "anyOf": [
@@ -10055,7 +10086,7 @@
         ]
       },
       "put": {
-        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `recon_request`: BRE and FE only: whether the hub's game asks every board\n  for a Recon Update on a timer (optional).\n- `recon_request_minutes`: how often, 30 to 10080 (optional).\n- `ib_hub_relay`: Immortal Barons only: write the hub's roster line as\n  `1 RELAY`, so players see the hub's board only in Travel Times, and the\n  hub's game takes no realms (optional). On by default for a new IB league.\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
+        "description": "Update a league (admin only)\n\n**Path Parameters:**\n- `league_id`: Database ID of the league\n\n**Request Body:**\n- `name`: New display name (optional)\n- `description`: New description (optional)\n- `dosemu_path`: New DOSemu path (optional)\n- `game_executable`: New game executable (optional)\n- `hub_fidonet_address`: The hub's own FidoNet address in this league\n  (optional). Nodelist generation is blocked until this is set.\n- `hub_routes_mail`: whether the hub's nodelist entry carries the game's\n  HOST routing directive (optional).\n- `recon_request`: BRE and FE only: whether the hub's game asks every board\n  for a Recon Update on a timer (optional).\n- `recon_request_minutes`: how often, 30 to 10080 (optional).\n- `ib_hub_relay`: Immortal Barons only: write the hub's roster line as\n  `1 RELAY`, so players see the hub's board only in Travel Times, and the\n  hub's game takes no realms (optional). On by default for a new IB league.\n- `is_test`: a test league, not for the public (optional). The join form\n  labels it \"Test\" and lists it after the public ones; it can still be\n  applied for.\n- `is_active`: New active status (optional)\n\n**Returns:** Updated league\n\n**Example:**\n```bash\ncurl -X PUT \"https://hub.example.com/management/api/v1/leagues/1\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\": \"Updated Name\", \"is_active\": false}' \\\n  -b cookies.txt\n```",
         "operationId": "update_league_api_v1_leagues__league_id__put",
         "parameters": [
           {

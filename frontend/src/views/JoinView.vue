@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { apiError, applicationsApi, authApi, type Application, type JoinableLeague } from '@/services/api'
+import TestLeagueBadge from '@/components/TestLeagueBadge.vue'
 
 // A sysop applying to join with a new BBS. Public, but applying needs a
 // sign-in, which confirms the email and keeps out drive-by spam. The admin
@@ -202,6 +203,7 @@ const STATUS_TEXT: Record<Application['status'], string> = {
             <label v-for="l in leagues" :key="l.id" class="inline league">
               <input v-model="form.league_ids" type="checkbox" :value="l.id" />
               <span class="font-mono">{{ l.full_id }}</span> {{ l.name }}
+              <TestLeagueBadge v-if="l.test" explain />
             </label>
           </fieldset>
           <label>

@@ -258,6 +258,7 @@ export interface JoinableLeague {
   full_id: string
   name: string
   game: string
+  test?: boolean   // a test league (#291)
 }
 
 export interface Application {
@@ -288,6 +289,7 @@ export interface LeagueSuggestion {
   full_id: string
   name: string
   hub_address: string | null
+  test?: boolean
   bbs_index: number
   ftn_address: string | null
   taken: { bbs_index: number; bbs_name: string; ftn_address: string | null }[]
@@ -500,6 +502,7 @@ export const leaguesApi = {
     recon_request?: boolean
     recon_request_minutes?: number
     ib_hub_relay?: boolean
+    is_test?: boolean
     is_active?: boolean
   }) =>
     api.put(`/leagues/${id}`, data),

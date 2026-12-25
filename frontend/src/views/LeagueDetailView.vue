@@ -38,6 +38,9 @@ const editReconHours = ref(6)
 // Immortal Barons: the roster marks the hub's board RELAY (#243).
 const editHubRelay = ref(false)
 const editIsTest = ref(false)
+// As the dialog opened: is_test is sent only if the admin changed it, so a
+// stale dialog saving something else can't undo a mark made meanwhile (#291).
+const originalIsTest = ref(false)
 const deleteConfirmInput = ref('')
 const selectedClientId = ref<number | null>(null)
 const newBbsIndex = ref('')
@@ -210,7 +213,8 @@ function openEditModal() {
     editReconRequest.value = leaguesStore.currentLeague.recon_request === true
     editReconHours.value = (leaguesStore.currentLeague.recon_request_minutes ?? 360) / 60
     editHubRelay.value = leaguesStore.currentLeague.ib_hub_relay === true
-    editIsTest.value = leaguesStore.currentLeague.is_test === true
+    originalIsTest.value = leaguesStore.currentLeague.is_test === true
+    editIsTest.value = originalIsTest.value
     leaguesStore.clearError()
     showEditModal.value = true
   }
@@ -222,7 +226,7 @@ async function handleEdit() {
     description: editDescription.value,
     hub_fidonet_address: editHubFidonet.value,
     hub_routes_mail: editHubRoutesMail.value,
-    is_test: editIsTest.value,
+    ...(editIsTest.value !== originalIsTest.value ? { is_test: editIsTest.value } : {}),
     ...(isImmortalBarons.value ? { ib_hub_relay: editHubRelay.value } : {
       recon_request: editReconRequest.value,
       recon_request_minutes: Math.round(editReconHours.value * 60),

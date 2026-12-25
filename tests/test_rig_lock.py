@@ -42,11 +42,27 @@ def _lock_is_free(lock: Path) -> bool:
     return subprocess.run(["flock", "-n", str(lock), "true"]).returncode == 0
 
 
+def _all_die_before_the_lock_frees(pids, lock, timeout=15.0):
+    """Waits for every pid to die, checking all along that the lock is never
+    free while one still lives: a waiting run must not start on a rig whose
+    last run is still being stopped."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        free = _lock_is_free(lock)
+        alive = [p for p in pids if _alive(p)]
+        assert not (free and alive), f"lock free while {alive} still run"
+        if not alive:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 @pytest.fixture
 def rig(tmp_path):
     """A script that takes the rig lock (in tmp_path) and runs a stand-in for
-    the run: a plain child and one in a session of its own, as a subprocess
-    started with start_new_session would be. Their pids land in pids."""
+    the run: a plain child, one in a session of its own, as a subprocess
+    started with start_new_session would be, and one that ignores TERM. Their
+    pids land in pids."""
     lock = tmp_path / "lock"
     pids = tmp_path / "pids"
     run = tmp_path / "run.sh"
@@ -54,6 +70,8 @@ def rig(tmp_path):
         "#!/bin/bash\n"
         f"sleep 300 & echo $! >> {pids}\n"
         f"setsid sleep 301 & echo $! >> {pids}\n"
+        # One that ignores TERM, as a wedged game might: it takes the KILL.
+        f"bash -c 'trap \"\" TERM; exec sleep 304' & echo $! >> {pids}\n"
         f"echo $$ >> {pids}\n"
         "wait\n")
     run.chmod(0o755)
@@ -68,7 +86,7 @@ def rig(tmp_path):
         proc = subprocess.Popen(list(argv) or ["bash", str(script)], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         started.append(proc)
-        assert _wait_until(lambda: pids.exists() and len(pids.read_text().split()) == 3)
+        assert _wait_until(lambda: pids.exists() and len(pids.read_text().split()) == 4)
         return proc, [int(p) for p in pids.read_text().split()]
 
     yield lock, script, start
@@ -94,10 +112,9 @@ def test_a_signal_to_the_script_stops_the_whole_run_and_frees_the_lock(rig, sig,
 
     proc.send_signal(sig)
 
+    assert _all_die_before_the_lock_frees(pids, lock)
     assert proc.wait(timeout=10) == code
-    assert _wait_until(lambda: not any(_alive(p) for p in pids)), \
-        [p for p in pids if _alive(p)]
-    assert _lock_is_free(lock)
+    assert _wait_until(lambda: _lock_is_free(lock))
 
 
 def test_the_run_is_stopped_when_the_scripts_parent_is_killed_outright(rig):
@@ -110,8 +127,7 @@ def test_the_run_is_stopped_when_the_scripts_parent_is_killed_outright(rig):
     parent.kill()
     parent.wait()
 
-    assert _wait_until(lambda: not any(_alive(p) for p in pids)), \
-        [p for p in pids if _alive(p)]
+    assert _all_die_before_the_lock_frees(pids, lock)
     assert _wait_until(lambda: _lock_is_free(lock))
 
 
@@ -124,8 +140,7 @@ def test_the_run_is_stopped_when_the_shell_that_started_sudo_is_killed_outright(
     step.kill()
     step.wait()
 
-    assert _wait_until(lambda: not any(_alive(p) for p in pids)), \
-        [p for p in pids if _alive(p)]
+    assert _all_die_before_the_lock_frees(pids, lock)
     assert _wait_until(lambda: _lock_is_free(lock))
 
 

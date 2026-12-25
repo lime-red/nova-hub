@@ -8,19 +8,21 @@
 #
 # Unless this process is already under the lock (NOVATEST_RIG_LOCKED, which
 # survives exec, so --try's tried tree and nightly.sh's run.sh go straight on),
-# it runs the script again under flock(1) and exits with its status. It waits
-# up to an hour for another run, then gives up, names that run, and exits 75.
+# it takes the lock, runs the script again under it and exits with its status.
+# It waits up to an hour for another run, then gives up, names that run, and
+# exits 75.
 #
-# The lock is held by the flock process alone. -o keeps it from the script and
-# everything the script starts, so a game or IB process left behind by a
-# crashed run cannot keep the rig locked: the lock goes when the run's own
-# process ends, however it ends. Only a run that is alive and hung can hold it,
-# and that is what the message names.
+# The lock is held by this shell alone, the run's supervisor. The run is
+# started with the lock's descriptor closed, so a game or IB process left
+# behind by a crashed run cannot keep the rig locked. The lock goes when the
+# supervisor ends, which is when the run has ended or been stopped, never while
+# a stopped run's processes are still dying. Only a run that is alive and hung
+# can hold it, and that is what the message names.
 #
 # The run is stopped as a whole (#310). The workflow starts it through sudo, so
 # the runner may signal only sudo, and sudo passes a TERM on to this shell
 # alone: flock, pytest and the games used to play on, still holding the lock.
-# So the flock runs in a session of its own, and this shell stops that session
+# So the run goes in a session of its own, and this shell stops that session
 # (and everything descended from it) when it is sent TERM, INT or HUP, or when
 # its parent or grandparent goes away without a word. The runner cancels a step
 # by killing the step's shell (the grandparent) outright, which leaves sudo
@@ -49,11 +51,11 @@ _rig_tree() {
 
 # Stops the run's session $1: TERM to its process group and to every process
 # descended from it (a subprocess may have started a session of its own), then
-# KILL to whatever is left after the grace period. A process this user may not
-# signal (a game run as a node's user, behind its own sudo) is skipped: its sudo
-# is in the tree and passes the TERM on.
+# KILL to whatever is left after the grace period. A game running as a node's
+# user (behind its own sudo, which is in the tree and passes the TERM on) is
+# sent its KILL through sudo as that user, which the rig user may do.
 _rig_stop() {
-    local sid="$1" pids left i
+    local sid="$1" pids left i pid uid owner me
     [[ -n "$sid" ]] || return 0
     # One line, single spaces: ps -p takes them comma-joined below.
     # shellcheck disable=SC2046,SC2116
@@ -67,18 +69,33 @@ _rig_stop() {
         [[ -n "${left//[[:space:]]/}" ]] || return 0
         sleep 0.25
     done
+    echo "the rig run outlived TERM by ${RIG_GRACE_SECS}s; sending KILL" >&2
     kill -KILL -- "-$sid" 2>/dev/null || true
-    # shellcheck disable=SC2086
-    kill -KILL $left 2>/dev/null || true
+    # By uid: ps cuts a long user name (novahub-t) to "novahub+".
+    me=$(id -u)
+    for pid in $left; do
+        uid=$(ps -o uid= -p "$pid" 2>/dev/null | tr -d ' ')
+        [[ -n "$uid" ]] || continue
+        if [[ "$uid" == "$me" ]]; then
+            kill -KILL "$pid" 2>/dev/null || true
+            continue
+        fi
+        owner=$(getent passwd "$uid" | cut -d: -f1)
+        if [[ "$owner" =~ ^node[0-9][0-9]$ ]]; then
+            sudo -n -u "$owner" -- kill -KILL "$pid" 2>/dev/null || true
+        fi
+    done
 }
 
 _rig_ppid() { ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '; }
 
-# Runs "$@" in a session of its own and returns its status. A TERM, INT or HUP
-# to this shell, or this shell or its parent being orphaned, stops the session
-# first.
+# Runs "$@" in a session of its own, with descriptor $1 (the lock) closed, and
+# returns its status. A TERM, INT or HUP to this shell, or this shell or its
+# parent being orphaned, stops the session first, and this returns (or exits)
+# only once the stop is over.
 _rig_run() {
-    local parent grand rc=0 watch
+    local lock_fd="$1" parent grand rc=0 watch
+    shift
     parent=$(_rig_ppid $$)
     grand=$(_rig_ppid "$parent")
     trap '_rig_stop "$_RIG_SID"; exit 143' TERM
@@ -87,7 +104,7 @@ _rig_run() {
     # The explicit <&0: a background job's stdin would otherwise be /dev/null.
     # setsid does not fork here (a background job is never a group leader in a
     # shell without job control), so $! is the session's id.
-    setsid "$@" <&0 &
+    setsid "$@" <&0 {lock_fd}>&- &
     _RIG_SID=$!
     (
         trap - TERM INT HUP
@@ -102,7 +119,8 @@ _rig_run() {
     ) &
     watch=$!
     wait "$_RIG_SID" || rc=$?
-    kill "$watch" 2>/dev/null || true
+    # Not killed: if it is stopping the run, the lock must stay held until it
+    # has finished. Otherwise it sees the run gone and ends within a beat.
     wait "$watch" 2>/dev/null || true
     trap - TERM INT HUP
     _RIG_SID=""
@@ -112,23 +130,27 @@ _rig_run() {
 rig_lock() {
     [[ -z "${NOVATEST_RIG_LOCKED:-}" ]] || return 0
     export NOVATEST_RIG_LOCKED=1
-    local rc=0
-    _rig_run flock -n -o -E 75 "$RIG_LOCK" "$@" || rc=$?
+    local rc=0 lock_fd
+    exec {lock_fd}>>"$RIG_LOCK" || exit 1
+    flock -n -E 75 "$lock_fd" || rc=$?
     if (( rc == 75 )); then
         echo "another rig run holds $RIG_LOCK; waiting for it (up to an hour)" >&2
         rc=0
-        _rig_run flock -w 3600 -o -E 75 "$RIG_LOCK" "$@" || rc=$?
+        flock -w 3600 -E 75 "$lock_fd" || rc=$?
         if (( rc == 75 )); then
             echo "gave up waiting for $RIG_LOCK; the run holding it:" >&2
             local fd pid
             for fd in /proc/[0-9]*/fd/*; do
                 if [[ "$(readlink "$fd" 2>/dev/null)" == "$RIG_LOCK" ]]; then
                     pid=${fd#/proc/}; pid=${pid%%/*}
+                    [[ "$pid" != "$$" ]] || continue
                     ps -o pid=,user=,lstart=,args= -p "$pid" 2>/dev/null || true
                     ps -o pid=,user=,lstart=,args= --ppid "$pid" 2>/dev/null || true
                 fi
             done | sort -u >&2
         fi
     fi
+    (( rc == 0 )) || exit "$rc"
+    _rig_run "$lock_fd" "$@" || rc=$?
     exit "$rc"
 }

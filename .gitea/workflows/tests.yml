@@ -14,6 +14,16 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A new push to a PR cancels that PR's run still queued or in progress, so a
+# burst of pushes (Renovate rebases, review fixes) costs the one shared runner
+# one run, not one each (common/homelab#66). Only PR runs share a group: every
+# other run (main pushes, dispatches) gets a group of its own from its run id,
+# so nothing ever cancels or displaces it, not even a queued main run, which a
+# shared group would replace with the next one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     runs-on: ubuntu-latest

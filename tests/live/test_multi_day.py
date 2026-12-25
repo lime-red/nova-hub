@@ -92,12 +92,8 @@ ROUTE_HUB = "900b0102."
 # repeat day too.
 #
 # "Maintainence" is the game's own spelling, not a typo here.
-_MAINTENANCE_MARKERS = (
-    "Running Daily Maintenance",
-    "Daily Maintainence Complete",
-    "Checking for Dead Empires",
-    "Updating Daily News Bulletin",
-)
+# They live in rig/node.py (MAINTAINED), which node_rig.maintain() checks for.
+_MAINTENANCE_MARKERS = tuple(m.decode() for m in node_rig.MAINTAINED)
 
 
 def _maintenance_fired(log_path) -> bool:
@@ -117,11 +113,9 @@ def _play(node, prefix, days, tag):
     out = []
     for n in range(days):
         day = (_FIRST_GAME_DAY + timedelta(days=n)).strftime("%Y%m%d")
-        log = node_rig.run(LEAGUE, node, "PLANETARY", tag=f"{tag}{n}", date=day)
-        assert _maintenance_fired(log), (
-            f"game day {n + 1} ({day}) did not run maintenance, so a silent day "
-            f"here would not mean anything"
-        )
+        # Raises unless maintenance ran (retried once, #281): an empty day has
+        # to mean "nothing to send", not "the game did not run".
+        node_rig.maintain(LEAGUE, node, tag=f"{tag}{n}", date=day)
         out.append([
             name for name, _ in node_rig.take_outbound(LEAGUE, node)
             if name.lower().startswith(prefix)
@@ -152,10 +146,7 @@ def _play_until(node, prefix, want, tag, max_days=15, enough=None):
             )
         n = len(days)
         day = (_FIRST_GAME_DAY + timedelta(days=n)).strftime("%Y%m%d")
-        log = node_rig.run(LEAGUE, node, "PLANETARY", tag=f"{tag}{n}", date=day)
-        assert _maintenance_fired(log), (
-            f"game day {n + 1} ({day}) did not run maintenance"
-        )
+        node_rig.maintain(LEAGUE, node, tag=f"{tag}{n}", date=day)
         today = [
             (name, payload) for name, payload in node_rig.take_outbound(LEAGUE, node)
             if name.lower().startswith(prefix)
@@ -186,10 +177,7 @@ def _play_busy(node, prefix, days, forced, tag):
     out = []
     for n in range(days):
         day = (_FIRST_GAME_DAY + timedelta(days=n)).strftime("%Y%m%d")
-        log = node_rig.run(LEAGUE, node, "PLANETARY", tag=f"{tag}{n}", date=day)
-        assert _maintenance_fired(log), (
-            f"game day {n + 1} ({day}) did not run maintenance"
-        )
+        node_rig.maintain(LEAGUE, node, tag=f"{tag}{n}", date=day)
         today = [name for name, _ in node_rig.take_outbound(LEAGUE, node)
                  if name.lower().startswith(prefix)]
         for k in range(forced):
@@ -216,8 +204,8 @@ async def test_daily_maintenance_fires_once_per_game_day(pristine):
     """
     pristine("900B")
 
-    first = node_rig.run(LEAGUE, NODE02, "PLANETARY", tag="d2a", date=DAY2)
-    assert _maintenance_fired(first), "maintenance did not run on a new game day"
+    # Raises if maintenance did not run on a new game day (retried once, #281).
+    node_rig.maintain(LEAGUE, NODE02, tag="d2a", date=DAY2)
 
     again = node_rig.run(LEAGUE, NODE02, "PLANETARY", tag="d2b", date=DAY2)
     assert not _maintenance_fired(again), (

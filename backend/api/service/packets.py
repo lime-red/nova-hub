@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.core.clock import utcnow
 from backend.core.config import get_config
 from backend.core.database import get_db
+from backend.core.rate_limiter import _get_client_ip
 from backend.core.security import get_current_client
 from backend.logging_config import get_logger
 from backend.models.database import Client, ClientLeaguePoll, League, LeagueMembership, Packet
@@ -20,6 +21,7 @@ from backend.schemas.packets import BINARY, PacketInfo, PacketListResponse, Pack
 from backend.services.games import LEAGUE_ID_REGEX, game_for_letter, nodelist_game
 from backend.services.league_utils import board_hex, parse_league_id
 from backend.services.packet_service import parse_packet_filename
+from backend.services import refused_uploads
 from backend.services.processing_service import find_file_case_insensitive
 from backend.services.providers import provider_for
 from backend.services.providers.base import index_hex
@@ -224,6 +226,18 @@ async def upload_packet(
                                         packet_id=previous.id)
         logger.warning(f"{normalized_filename} from {client.client_id} collides with packet "
                        f"{previous.id}: same name, different bytes")
+        # Kept for whoever asks why (#296). Best effort: never raises, and the
+        # client gets its 409 whatever happens to the copy.
+        config = get_config()
+        refused_uploads.keep(
+            config.get("server", {}).get("data_dir", "./data"),
+            league=league_id, filename=normalized_filename,
+            source=packet_info["source_bbs_index"], dest=packet_info["dest_bbs_index"],
+            content=content, client=client.client_id, remote=_get_client_ip(request),
+            existing_id=previous.id, existing_checksum=previous.checksum,
+            existing_size=previous.file_size,
+            retention_days=config.processing.retention_days,
+            packet_days=config.processing.packet_retention_days)
         raise HTTPException(
             status_code=409,
             detail=f"The hub already has a different packet named {normalized_filename}",

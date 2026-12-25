@@ -69,6 +69,7 @@ from sqlalchemy import func, text
 
 from backend.core.clock import utcnow
 from backend.logging_config import get_logger
+from backend.services import refused_uploads
 from backend.models.database import (
     AttackSighting,
     GameReset,
@@ -220,7 +221,11 @@ class RetentionService:
             ProcessingRunFile.created_at < cutoff).scalar() or 0
         run_cutoff = self.run_cutoff()
         runs = self._aged_runs(run_cutoff).count() if run_cutoff else 0
+        refused_files, refused_bytes = refused_uploads.preview_refused(
+            self.data_dir, self.packet_cutoff())
         return {
+            "refused_files": refused_files,
+            "refused_bytes": refused_bytes,
             "enabled": True,
             "retention_days": self.retention_days,
             "cutoff": cutoff,
@@ -256,6 +261,12 @@ class RetentionService:
         log_files, log_bytes = self.purge_logs(cutoff)
         packet_rows = self.purge_packet_rows()
         packet_files, packet_bytes = self.purge_packet_files()
+        # Copies of refused IB uploads (#296) age with the packets.
+        refused_files, refused_bytes = refused_uploads.purge_refused(
+            self.data_dir, self.packet_cutoff())
+        if refused_files:
+            logger.info(f"retention: deleted {refused_files} kept copy(ies) of refused "
+                        f"uploads, {refused_bytes} bytes, older than {self.packet_days} day(s)")
         file_rows = self.purge_file_rows(cutoff)
         runs = self.roll_up_runs()
 
@@ -286,6 +297,8 @@ class RetentionService:
             "packet_bytes": packet_bytes,
             "packet_days": self.packet_days,
             "packet_rows": packet_rows,
+            "refused_files": refused_files,
+            "refused_bytes": refused_bytes,
             "file_rows": file_rows,
             "run_days": self.run_days,
             "runs_rolled_up": runs,

@@ -188,12 +188,30 @@ def force_packet(league: League, node: Node, kind: str = "REQUEST",
 # that never got going prints the dosemu banner and nothing of the game's (#201).
 QUEUED = {"REQUEST": b"recon requests created", "RECON": b"Global recons created"}
 PACKED = b"Outbound mail for"
+# What a PLANETARY prints when the game day's maintenance runs. Any one will
+# do: the 4 Hz screen repaint can miss a line that scrolls past.
+MAINTAINED = (b"Running Daily Maintenance", b"Daily Maintainence Complete",
+              b"Checking for Dead Empires", b"Updating Daily News Bulletin")
 TRIES = 2
 
 
+def maintain(league: League, node: Node, tag: str, date: str = None) -> Path:
+    """Run PLANETARY for a game day, and again if maintenance did not run.
+
+    Now and then a dated PLANETARY prints the dosemu banner and the game's
+    start-up, then nothing: no maintenance (#281, on 900B node 02 in
+    test_sequence_numbers_are_not_dense_across_days). It is the dud run of
+    #201, which CLOCK_STEP made rarer. A retry is safe: PLANETARY reads no keys,
+    and a run that has done the day's maintenance does nothing more on a second
+    try. Raises, with both transcripts' tails, if neither ran it.
+    """
+    return _run_until(league, node, "PLANETARY", tag, date, MAINTAINED)
+
+
 def _run_until(league: League, node: Node, command: str, tag: str, date: str,
-               marker: bytes) -> Path:
-    """Run a batch command, and again if its transcript lacks `marker`.
+               marker) -> Path:
+    """Run a batch command, and again if its transcript lacks `marker` (bytes,
+    or a tuple of which any one will do).
 
     Now and then a run under dosemu does nothing: on 2026-12-07 a forced REQUEST
     on 900B node 02 wrote no packet and the next one wrote the packet this one
@@ -210,14 +228,16 @@ def _run_until(league: League, node: Node, command: str, tag: str, date: str,
         log = run(league, node, command,
                   tag=tag if attempt == 1 else f"{tag}_try{attempt}", date=date)
         text = _read_log(node, log)
-        if marker in text:
+        markers = marker if isinstance(marker, tuple) else (marker,)
+        if any(m in text for m in markers):
             return log
         seen.append((log, text))
     tails = "\n".join(
         f"--- {log} ({len(text)} bytes) ends:\n{_tail(text)}" for log, text in seen)
+    wanted = " or ".join(repr(m.decode()) for m in markers)
     raise RuntimeError(
         f"{command} on {league.league_id} node {node.index} printed no "
-        f"{marker.decode()!r} in {TRIES} tries"
+        f"{wanted} in {TRIES} tries"
         + ("" if date else "; if the install was advanced by a dated run, pass "
            "that date") + f"\n{tails}")
 

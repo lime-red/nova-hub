@@ -30,7 +30,7 @@ bcrypt==5.1.0
     #   passlib
 beautifulsoup4==4.15.0
     # via nova-hub
-certifi==2026.7.22
+certifi==2026.10.18
     # via
     #   httpcore
     #   httpx

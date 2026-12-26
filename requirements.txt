@@ -42,7 +42,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   click
     #   loguru
-cryptography==46.0.5
+cryptography==50.0.0
     # via python-jose
 ecdsa==0.19.1
     # via python-jose

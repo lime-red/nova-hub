@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="220 185 584 615" role="img" aria-labelledby="title">
+  <title id="title">NovaHub compass starburst</title>
+  <style>
+    :root { --gold:#ffbd48; --gold-edge:#d98b20; --cyan:#51d6f5; --blue:#168eaf; --core:#e5fcff; --ring:#3599b6; }
+    @media (prefers-color-scheme: light) {
+      :root { --gold:#e9a52b; --gold-edge:#a96509; --cyan:#24a9ce; --blue:#087694; --core:#f4fcff; --ring:#388ba3; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="gold" x2="0.8" y2="1"><stop stop-color="var(--gold)"/><stop offset="1" stop-color="var(--gold-edge)"/></linearGradient>
+    <linearGradient id="cyan" x2="0.8" y2="1"><stop stop-color="var(--cyan)"/><stop offset="1" stop-color="var(--blue)"/></linearGradient>
+    <g id="node"><circle r="24" fill="none" stroke="var(--blue)" stroke-width="9"/><circle r="17" fill="none" stroke="var(--gold)" stroke-width="5"/></g>
+  </defs>
+  <circle cx="512" cy="512" r="174" fill="none" stroke="var(--ring)" stroke-width="9" stroke-dasharray="88 49" transform="rotate(10 512 512)"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M512 255V389 M295 731L464 562 M729 731L560 562" stroke="var(--blue)" stroke-width="15"/>
+    <path d="M512 255V389 M295 731L464 562 M729 731L560 562" stroke="var(--gold)" stroke-width="5"/>
+  </g>
+  <use href="#node" x="512" y="232"/><use href="#node" x="278" y="748"/><use href="#node" x="746" y="748"/>
+  <path d="M512 258 548 448 650 374 575 476 774 512 575 548 650 650 548 575 512 774 476 575 374 650 449 548 250 512 449 476 374 374 476 448Z M512 325 538 474 606 418 549 486 708 512 549 538 606 606 538 549 512 708 486 549 418 606 475 538 316 512 475 486 418 418 486 474Z" fill="url(#gold)" fill-rule="evenodd"/>
+  <path d="M512 376 540 478 592 432 546 484 650 512 546 540 592 592 540 546 512 650 484 546 432 592 478 540 374 512 478 484 432 432 484 478Z" fill="url(#cyan)" stroke="var(--cyan)" stroke-width="4"/>
+  <path d="M512 441 526 491 585 512 526 528 512 585 498 528 439 512 498 491Z" fill="var(--gold)"/>
+  <path d="M512 465 521 502 559 512 521 522 512 559 503 522 465 512 503 502Z" fill="var(--core)"/>
+</svg>

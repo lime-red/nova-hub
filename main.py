@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.management import management_router
@@ -437,6 +437,39 @@ async def api_overview():
             },
         }
     }
+
+
+# --- Files at the root of the build (#304) ---
+# Vite copies frontend/public/ to the root of dist. Only these names are served
+# from there: each path is built from the constant, never from the request, so
+# nothing else in dist (and nothing outside it) can be reached. Without these
+# routes the catch-all would answer /favicon.ico with index.html and a 200.
+DIST_ROOT_FILES = {
+    "favicon.ico": "image/x-icon",
+    "favicon.svg": "image/svg+xml",
+    "apple-touch-icon.png": "image/png",
+}
+
+
+def _dist_root_file_route(name: str, media_type: str):
+    async def serve_dist_root_file():
+        path = FRONTEND_DIST / name
+        if not path.is_file():
+            # An old or missing build: say so, rather than send the SPA as an icon.
+            return Response(status_code=404)
+        return FileResponse(path, media_type=media_type)
+
+    serve_dist_root_file.__name__ = f"serve_{name.replace('.', '_').replace('-', '_')}"
+    return serve_dist_root_file
+
+
+for _name, _media_type in DIST_ROOT_FILES.items():
+    app.add_api_route(
+        f"/{_name}",
+        _dist_root_file_route(_name, _media_type),
+        methods=["GET"],
+        include_in_schema=False,
+    )
 
 
 # --- SPA Catch-All Route (MUST be last) ---

@@ -106,7 +106,7 @@ pydantic-settings==2.16.4
     # via nova-hub
 pyte==0.8.2
     # via sr-harness
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via
     #   nova-hub
     #   pydantic-settings

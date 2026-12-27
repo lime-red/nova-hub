@@ -11,8 +11,8 @@
 # gitea (README.md); the unit starts once the registration exists.
 set -eu
 
-VERSION=5.2.4
-SHA256=674145e627e5c879d72c293a08991458cf73c81124e54afdd40cf6995098a01b
+VERSION=6.0.1
+SHA256=37be79b1e72e31e3e02004ee1d768a0bc23224b9520351f46bb7157de7433fbd
 URL=https://dl.gitea.com/gitea-runner/$VERSION/gitea-runner-$VERSION-linux-amd64
 HOME_DIR=/var/lib/gitea-runner
 HERE=$(cd "$(dirname "$0")" && pwd)

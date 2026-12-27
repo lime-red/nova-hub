@@ -44,7 +44,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   loguru
 cryptography==46.0.5
     # via python-jose
-ecdsa==0.19.1
+ecdsa==0.19.2
     # via python-jose
 fastapi==0.168.4
     # via nova-hub

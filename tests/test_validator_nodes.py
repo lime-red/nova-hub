@@ -1,4 +1,4 @@
-# tests/test_validator_nodes.py - ROLLOUT_PLAN card F-2a
+# tests/test_validator_nodes.py - the hub's own entry in a nodelist (02b7479)
 #
 # The validator reported the hub's own entry as "not in the database" on every
 # run, for both production leagues, because the hub has no membership row and

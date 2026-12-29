@@ -1,4 +1,4 @@
-# tests/test_retention_service.py - ROLLOUT_PLAN card Q-5
+# tests/test_retention_service.py - retention_days, made to mean something (aaf4f89)
 #
 # `retention_days` was configured, documented and dead for the whole life of the
 # project. These tests are the difference between a setting and a promise.

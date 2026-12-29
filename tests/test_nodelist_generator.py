@@ -1,4 +1,4 @@
-# tests/test_nodelist_generator.py - ROLLOUT_PLAN card F-2
+# tests/test_nodelist_generator.py - nodelists generated from the database (#11, 02b7479)
 #
 # The generator shipped writing a nodelist with no hub in it. Because it runs
 # after every processing batch, it overwrote the good hand-made BRNODES.015 on

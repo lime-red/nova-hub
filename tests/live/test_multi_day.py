@@ -243,7 +243,8 @@ async def test_sequence_numbers_are_not_dense_across_days(pristine):
     assert span > len(seen) - 1, (
         f"sequence numbers {seen} were dense across game days. If this is now "
         f"reliably true, the gap detector's assumption holds and "
-        f"docs/ROLLOUT_PLAN.md card B-4 should be revisited"
+        f"the gap detector in backend/services/sequence_validator.py should be "
+        f"revisited"
     )
 
 
@@ -326,8 +327,8 @@ async def test_a_game_day_consumes_a_sequence_number_whether_it_emits_or_not(
     steps = [b - a for a, b in zip(numbers, numbers[1:])]
     assert all(s > 1 for s in steps), (
         f"sequence numbers {numbers} advanced densely. If that is now reliably "
-        f"true, the gap detector's assumption holds and ROLLOUT_PLAN card B-4 "
-        f"should be revisited"
+        f"true, the gap detector's assumption holds and the gap detector in "
+        f"backend/services/sequence_validator.py should be revisited"
     )
 
 
@@ -339,7 +340,8 @@ async def test_the_gap_detector_stays_quiet_when_nothing_was_lost(pristine, hub)
     of its own accord on the days it stayed quiet. The detector used to alert on
     every one of those, which is the entire content of production's alert table.
 
-    ROLLOUT_PLAN card B-4.
+    The density gate in backend/services/sequence_validator.py (9194b86)
+    keeps this sparse route quiet before stride learning (9fb0006) runs.
 
     Why this plays sixty-odd game days instead of three. The route has to carry
     at least MIN_PACKETS_FOR_DENSITY packets before the density gate will judge

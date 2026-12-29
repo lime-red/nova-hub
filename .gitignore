@@ -29,3 +29,6 @@ deploy/inventory.yml
 !.claude/skills/
 !.claude/skills/**
 ._*
+# nova-ib-updater's state and rollback backups (league keys): this host's
+# IB board folder is the checkout (#359)
+.nova-ib-updater/

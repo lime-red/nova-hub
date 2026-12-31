@@ -334,7 +334,7 @@ def test_shown_matches_the_editor_wording():
     assert editor.matches(f["start_date"], eve, "12/31/2026  23:11:10")
     assert not editor.matches(f["start_date"], {**s, "start_date": "2027-01-01"},
                               "01/00/2027  00:00:00")
-    for junk in ("", "13/00/2027", "02/30/2027", "2026-12-31", "Disabled"):
+    for junk in ("", "13/00/2027", "02/30/2027", "01/00/0001", "2026-12-31", "Disabled"):
         assert not editor.matches(f["start_date"], eve, junk)
 
 

@@ -117,7 +117,7 @@ def _shown_date(text: str) -> Optional[date]:
         if day == 0:
             return date(year, month, 1) - timedelta(days=1)
         return date(year, month, day)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 

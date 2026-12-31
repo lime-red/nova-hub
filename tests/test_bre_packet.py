@@ -222,10 +222,13 @@ def test_31_december_reads_as_day_00_of_january():
     assert s.settings["join_date"] == "2026-12-31"
 
 
-def test_a_date_that_is_no_date_is_still_left_out():
+@pytest.mark.parametrize("start, join", [((2027, 13, 0), (2027, 2, 30)),
+                                         ((1, 1, 0), (1, 1, 0))])
+def test_a_date_that_is_no_date_is_still_left_out(start, join):
+    # Day 00 of January in year 1 would be before the first date there is.
     raw = bytearray.fromhex(CAPTURES["defaults"]["game_start"])
-    struct.pack_into("<6H", raw, 0, 2027, 13, 0, 0, 0, 0)
-    struct.pack_into("<3H", raw, 52, 2027, 2, 30)
+    struct.pack_into("<6H", raw, 0, *start, 0, 0, 0)
+    struct.pack_into("<3H", raw, 52, *join)
     s = bp.league_settings(bp.Record(bp.GAME_START, 1, 2, True, bytes(raw)))
     assert s.game_started_at is None
     assert "join_date" not in s.settings

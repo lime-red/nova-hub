@@ -407,7 +407,7 @@ def _date(d: bytes, o: int) -> Optional[str]:
     y, m, day = struct.unpack_from("<3H", d, o)
     try:
         return datetime.date(*_day_zero(y, m, day)).isoformat()
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -419,7 +419,7 @@ def league_settings(record: Record) -> LeagueSettings:
     w = struct.unpack_from("<6H", d, 0)
     try:
         started = datetime.datetime(*_day_zero(*w[:3]), *w[3:])
-    except ValueError:
+    except (ValueError, OverflowError):
         started = None
     out = {fid: struct.unpack_from("<H", d, o)[0] for o, fid in _WORDS.items()}
     out["max_players"] = d[44]

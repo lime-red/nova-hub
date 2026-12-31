@@ -1030,7 +1030,12 @@ async function handleDelete() {
                   class="font-mono"
                   placeholder="135:1/1"
                 />
-                <small class="form-hint">
+                <small v-if="isImmortalBarons" class="form-hint">
+                  Optional for Immortal Barons: the hub's own address <em>in this
+                  league</em>, shown in the roster. Left empty, the roster shows
+                  a dash in its place and is still generated.
+                </small>
+                <small v-else class="form-hint">
                   The hub's own address <em>in this league</em> — it differs
                   between leagues. The hub has no client record, so its nodes.dat
                   entry comes from here. Nodelist generation is blocked while this

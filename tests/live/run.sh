@@ -180,6 +180,10 @@ if (( setup )); then
             echo "not remaking $venv on Python $want: it is not a venv (no pyvenv.cfg)" >&2
             exit 1
         fi
+        # Fetched before anything is deleted: a failed download leaves the
+        # working venv as it was (F4 on #380). A failure after the delete
+        # leaves it empty, which the next --setup remakes.
+        UV_PYTHON_INSTALL_DIR="$store" "$UV" python install "$want"
         echo "remaking $venv on Python $want (it has ${have:-no working Python})" >&2
         mkdir -p "$venv"
         find "$venv" -mindepth 1 -delete

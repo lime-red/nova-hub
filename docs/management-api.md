@@ -2321,6 +2321,42 @@ Validation Error
 
 ---
 
+### GET `/management/api/v1/images/{image_id}/download`
+
+**Download Image**
+
+The image as an archive, the same as make_golden.py writes and Upload takes
+in. Admins only: a BRE or FE image carries the game's registration keys.
+The image is checked against its manifest first, and every download is
+recorded in the audit log.
+
+**Returns:** the archive, `<dirname>.tar.gz`; 404 if there is no such
+image; 409 if its files no longer match its manifest
+
+#### Parameters
+
+**image_id**
+  - Type: `integer`
+  - Location: path *(required)*
+
+#### Responses
+
+#### 200
+
+the image archive, <dirname>.tar.gz
+
+
+**Content-Type:** `application/gzip`
+
+#### 422
+
+Validation Error
+
+
+**Content-Type:** `application/json`
+
+---
+
 ### DELETE `/management/api/v1/images/{image_id}`
 
 **Delete Image**

@@ -84,6 +84,13 @@ async function check(image: GameImageInfo) {
   }
 }
 
+// Check first, so a changed image shows its problems here rather than as a
+// failed download; the hub checks again before it packs.
+async function download(image: GameImageInfo) {
+  await check(image)
+  if (checks.value[image.id]?.length === 0) window.location.assign(imagesApi.downloadUrl(image.id))
+}
+
 async function remove(image: GameImageInfo) {
   if (!confirm(`Delete ${image.dirname}? Its files go too.`)) return
   error.value = null
@@ -220,6 +227,7 @@ function size(bytes: number): string {
                 <td>{{ image.leagues.join(', ') || '-' }}</td>
                 <td class="actions">
                   <button class="btn btn-secondary btn-sm" @click="check(image)">Check</button>
+                  <button class="btn btn-secondary btn-sm" @click="download(image)">Download</button>
                   <button
                     class="btn btn-danger btn-sm"
                     :disabled="image.leagues.length > 0"

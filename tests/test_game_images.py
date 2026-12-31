@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import shutil
 import tarfile
 import zipfile
 from pathlib import Path
@@ -301,6 +302,8 @@ async def test_a_fetch_logs_in_and_lands_the_archive_for_import(tmp_path, db_ses
 # -- the API ------------------------------------------------------------------
 
 from tests.test_league_members_api import _as_sysop, api  # noqa: E402,F401
+from backend.core.security import get_current_user  # noqa: E402
+from main import app, management_app, service_app  # noqa: E402
 
 IMAGES = "/management/api/v1/images"
 
@@ -381,3 +384,124 @@ def test_images_are_for_admins_only(images_api):
     _as_sysop()
     assert client.get(IMAGES).status_code == 403
     assert client.post(f"{IMAGES}/upload", files={"file": ("x.tar.gz", b"x")}).status_code == 403
+
+
+def test_an_admin_downloads_an_image_as_upload_takes_it(images_api, tmp_path):
+    """#361. What comes down imports again, byte for byte, and nothing is left
+    in the images folder but the image."""
+    from backend.models.database import AuditEvent, GameImage
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+
+    r = client.get(f"{IMAGES}/{image_id}/download")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/gzip"
+    assert 'filename="bre-t1.tar.gz"' in r.headers["content-disposition"]
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]
+    events = db.query(AuditEvent).filter(AuditEvent.action == "image.downloaded").all()
+    assert [e.target_id for e in events] == [image_id]
+
+    # The same archive into an empty hub: the same image, every file checked.
+    db.query(GameImage).delete()
+    db.commit()
+    shutil.rmtree(tmp_path / "images" / "bre-t1")
+    r = client.post(f"{IMAGES}/upload", files={"file": ("bre-t1.tar.gz", r.content)})
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] and r.json()["image"]["dirname"] == "bre-t1"
+    assert (tmp_path / "images" / "bre-t1" / "BRE.EXE").read_bytes() == b"MZ" + bytes(range(64))
+
+
+def test_a_changed_image_is_not_downloaded(images_api, tmp_path):
+    from backend.models.database import AuditEvent
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+    (tmp_path / "images" / "bre-t1" / "BRE.EXE").write_bytes(b"MZ patched")
+
+    r = client.get(f"{IMAGES}/{image_id}/download")
+    assert r.status_code == 409 and "BRE.EXE does not match the manifest" in r.json()["detail"]
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]
+    assert db.query(AuditEvent).filter(AuditEvent.action == "image.downloaded").count() == 0
+    assert client.get(f"{IMAGES}/{image_id + 1}/download").status_code == 404
+
+
+def test_only_a_logged_in_admin_downloads_an_image(images_api, tmp_path):
+    client, _, _ = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+    _as_sysop()
+    assert client.get(f"{IMAGES}/{image_id}/download").status_code == 403
+    for a in (app, service_app, management_app):
+        a.dependency_overrides.pop(get_current_user, None)
+    assert client.get(f"{IMAGES}/{image_id}/download").status_code == 401
+
+
+def test_a_legacy_ib_image_downloads_with_a_manifest_upload_takes(images_api, tmp_path):
+    """#366 F1: IB images imported before 0.12.0's manifests named game and
+    version list files only. The download carries a current manifest."""
+    import hashlib
+    import json
+    from backend.models.database import GameImage
+    from backend.services.league_games import IB_BINARY
+    client, db, config = images_api
+    folder = tmp_path / "images" / "ib-v0.2.6"
+    folder.mkdir(parents=True)
+    (folder / IB_BINARY).write_bytes(b"\x7fELF ib 0.2.6")
+    manifest = json.dumps({"files": {IB_BINARY: hashlib.sha256(b"\x7fELF ib 0.2.6").hexdigest()}})
+    (folder / "manifest.json").write_text(manifest)
+    image = GameImage(game_type="I", version="v0.2.6", dirname="ib-v0.2.6",
+                      manifest_sha256=hashlib.sha256(manifest.encode()).hexdigest())
+    db.add(image)
+    db.commit()
+
+    r = client.get(f"{IMAGES}/{image.id}/download")
+    assert r.status_code == 200, r.text
+    assert (folder / "manifest.json").read_text() == manifest, "the held image is untouched"
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["ib-v0.2.6"]
+
+    db.query(GameImage).delete()
+    db.commit()
+    shutil.rmtree(folder)
+    r = client.post(f"{IMAGES}/upload", files={"file": ("ib-v0.2.6.tar.gz", r.content)})
+    assert r.status_code == 200, r.text
+    assert r.json()["image"]["dirname"] == "ib-v0.2.6"
+    assert (folder / IB_BINARY).read_bytes() == b"\x7fELF ib 0.2.6"
+
+
+def test_a_download_that_fails_leaves_no_copy(images_api, tmp_path, monkeypatch):
+    """#366 F2: the temporary folder goes on every exit, not only on success."""
+    from backend.api.management import images as images_mod
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+
+    def broken(folder, out_dir):
+        (Path(out_dir) / "bre-t1.tar.gz").write_bytes(b"half")
+        raise OSError("disk full")
+    monkeypatch.setattr(images_mod, "pack_image", broken)
+    with pytest.raises(OSError):
+        client.get(f"{IMAGES}/{image_id}/download")
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]
+
+
+def test_a_download_that_fails_in_sending_leaves_no_copy(images_api, tmp_path, monkeypatch):
+    """#366 F2: a response that breaks after packing still takes its folder."""
+    from fastapi.responses import FileResponse
+    from backend.api.management import images as images_mod
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+
+    class Broken(FileResponse):
+        async def __call__(self, scope, receive, send):
+            raise OSError("the archive went unreadable")
+    monkeypatch.setattr(images_mod, "FileResponse", Broken)
+    with pytest.raises(OSError):
+        client.get(f"{IMAGES}/{image_id}/download")
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]

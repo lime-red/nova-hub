@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.clock import utcnow
 from backend.core.config import get_config
+from backend.services.providers.base import hub_hex
 from backend.core.database import get_db
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
@@ -71,7 +72,7 @@ async def list_attacks(
       due date, so discarded), `possible` (handed over while it rolled over, or no
       rollover seen yet), `overdue` (past the due date, no result delivered), or `any`
     """
-    hub_index = get_config().get("hub", {}).get("bbs_index", "01")
+    hub_index = hub_hex(get_config())  # as packet rows store it (#378)
     since = None if attack_id else utcnow() - timedelta(days=days)
     found = attack_trace.journeys(db, hub_index, league_id=league_id, since=since,
                                   planet=planet, attack_id=attack_id, limit=2000,

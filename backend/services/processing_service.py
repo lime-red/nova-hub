@@ -18,6 +18,7 @@ from backend.services.dosemu_runner import DosemuRunner
 from backend.services.games import game_for_code, game_for_letter
 from backend.services.league_games import league_game
 from backend.services.providers import provider_for
+from backend.services.providers.base import hub_hex
 from backend.services.providers.sr_games import SRGamesProvider
 from backend.services.sequence_validator import (
     DEFAULT_ALERT_MAX_AGE_DAYS,
@@ -359,7 +360,7 @@ class ProcessingService:
         # never re-reported.
         validator = SequenceValidator(
             self.db,
-            hub_index=self.config["hub"]["bbs_index"],
+            hub_index=hub_hex(self.config),  # as packet routes write it (#378)
             max_age_days=self.config.get("processing", {}).get(
                 "sequence_alert_max_age_days", DEFAULT_ALERT_MAX_AGE_DAYS
             ),

@@ -3640,6 +3640,11 @@
             ],
             "title": "Hub Fidonet Address"
           },
+          "hub_index": {
+            "default": 1,
+            "title": "Hub Index",
+            "type": "integer"
+          },
           "hub_routes_mail": {
             "anyOf": [
               {

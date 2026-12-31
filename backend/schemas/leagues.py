@@ -193,6 +193,8 @@ class LeagueDetailResponse(BaseModel):
     description: Optional[str] = None
     hub_fidonet_address: Optional[str] = None
     hub_routes_mail: Optional[bool] = None
+    # The hub's own node number, [hub] bbs_index: the nodelist's HOST line (#379).
+    hub_index: int = 1
     recon_request: bool = False
     recon_request_minutes: int = 360
     recon_requested_at: Optional[UtcDateTime] = None  # the last one sent

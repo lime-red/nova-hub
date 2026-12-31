@@ -850,3 +850,16 @@ def test_the_clients_list_reads_one_snapshot(tmp_path):
         reader.close()
         writer.close()
         engine.dispose()
+
+
+@pytest.mark.parametrize("raw, index", [("01", 1), ("1", 1), ("10", 10), ("0A", 1), (None, 1)])
+def test_the_hubs_index_is_read_as_the_nodelist_reads_it(raw, index):
+    """#378: decimal, as the nodelist generator reads it. Hex took a hub on 10
+    for board 16, and so stopped watching that member."""
+    hub = {} if raw is None else {"bbs_index": raw}
+    assert game_status.hub_index_from({"hub": hub}) == index
+
+
+def test_a_day_00_before_the_first_date_there_is_reads_as_unknown():
+    """#385: not an OverflowError that loses the whole listing."""
+    assert game_status._local_to_utc("01/00/0001 04:35:09") is None

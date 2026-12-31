@@ -404,3 +404,22 @@ def test_a_member_does_not_see_the_hubs_game(api):
     _as_sysop()
     r = client.post(f"{LEAGUES}/{lg.id}/preflight")
     assert r.status_code == 403
+
+
+def test_a_hub_on_index_10_keeps_its_own_0a_packets_and_routes_0f_and_10(
+        hub, db_session, tmp_path):
+    """#378: [hub] bbs_index is decimal, packet names hex. A hub on 10 writes
+    its own board as 0A; 10 in a name is board 16, a member, and is routed."""
+    config, leagues, drive_c = hub
+    config["hub"]["bbs_index"] = "10"
+    outbound = drive_c / "leagues" / "B900" / "OUTBOUND"
+    payload = (FIXTURES / "results_901b0102.002").read_bytes()
+    for name in ("900B0A0A.001", "900B0A0F.001", "900B0A10.001"):
+        (outbound / name).write_bytes(payload)
+    service = ProcessingService(db_session, config)
+    run = ProcessingRun(status="running")
+    db_session.add(run)
+    db_session.commit()
+    asyncio.run(service.collect_outbound_packets(leagues["900B"], run.id, outbound))
+    assert sorted(p.filename for p in db_session.query(Packet)) == [
+        "900B0A0F.001", "900B0A10.001"]

@@ -123,7 +123,8 @@ class LeagueStatusRow(BaseModel):
         if restricted and g is not None and g.ignored:
             # Which packets the hub's game ignored, and what they held, are
             # packet-level: admin and owner only, like the packets (#402).
-            g = replace(g, ignored=[])
+            # A view that held nothing but the ignores is no view at all.
+            g = replace(g, ignored=[]) if g.as_of is not None else None
             s = replace(s, game=g)
         row = cls(
             league_id=s.league.id,

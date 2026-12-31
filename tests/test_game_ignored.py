@@ -448,3 +448,76 @@ def test_the_window_runs_from_the_ignore_not_the_upload(world):
     _healthy_game(w)
     _ignored_from_alpha(w, uploaded_age=game_status.IGNORED_WINDOW + dt.timedelta(days=1))
     assert _status(w).state == "packet_ignored"
+
+
+# ── review round 2 ────────────────────────────────────────────────────────
+
+def test_a_lone_leftover_that_supplied_a_listed_record_is_not_marked():
+    """F11: .006 holds only records .005 also has; a repaint cut .005's Player
+    List. .005 is then the only leftover, but its Dummy Data is in the
+    transcript and only it could have given that, so the game read it."""
+    cut = TRANSCRIPT.replace(line("Player List", 2, 1, 21), "")
+    subset = (row("013B0201.006"), packet(SAME, [(RECON, 2, 1, b"q2" * 22)]))
+    ignored, unaccounted = game_ignored.find(cut, [handed()[0], subset, handed()[2]], "B")
+    assert ignored == [] and unaccounted == {2}
+
+
+def test_an_ignore_shows_even_before_the_league_has_a_listing(world):
+    """F12: the run marked a packet but stored no BBSINFO or ROUTEINFO."""
+    w = world
+    from tests.test_league_status import _poll
+    _poll(w, w.bre.id)
+    _ignored_from_alpha(w)
+    s = _status(w)
+    assert s.state == "packet_ignored" and s.game.ignored[0].filename == "555B0201.001"
+    _ignored_from_alpha(w, board="03", twin=None)
+    w.act_as("alice")
+    rows = {r["bbs_name"]: r for r in w.http.get(
+        f"/management/api/v1/leagues/{w.bre.id}/member-status").json()["rows"]}
+    assert rows["Bravo"]["restricted"] is True and rows["Bravo"]["game"] is None
+
+
+def _mark(db, filename):
+    p = db.query(Packet).filter(Packet.filename == filename).one()
+    p.game_ignored_run_id = 1
+    db.commit()
+
+
+def _gooie_via_hub(db, league, killed=True, results=True):
+    """Planet 2 funds a Gooie on planet 3: every record goes through the hub,
+    in packets addressed to it, which its game could ignore. A Gooie record
+    is [target planet][sending planet]."""
+    from tests.test_traffic import news, store_built
+    store_built(db, league, "901B0201.101", [
+        news(2, 3, "10/01/2026 00:25:00 - Gooie Kablooie funding completed on Raider Two."),
+        news(2, 3, "10/02/2026 11:45:10 - Gooie Kablooie arrives from Raider Two in approximately 53 Hours."),
+    ], t("01:00", day=2, month=10), t("01:05", day=2, month=10))
+    store_built(db, league, "901B0201.102", [
+        (bre_packet.GOOIE_ATTACK, 2, 3, bytes([3, 2, 0x64, 5]) + bytes(range(1, 9))),
+    ], t("00:30", day=4, month=10), t("00:31", day=4, month=10))
+    if results:
+        store_built(db, league, "901B0301.103", [
+            (bre_packet.GOOIE_RESULTS, 3, 2, bytes([3, 2]) + struct.pack("<i", 7000) + b"\x64"),
+        ] + ([news(3, 2, "Gooie Kablooie destroyed on Hub Target")] if killed else []),
+            t("14:00", day=4, month=10), t("14:10", day=4, month=10))
+
+
+def test_an_ignored_gooie_attack_is_not_launched(db, league):
+    """F13: the Gooie reached the hub only in a packet its game threw away."""
+    from tests.test_traffic import by_kind, journeys
+    _gooie_via_hub(db, league, results=False)
+    gooie, = by_kind(journeys(db), "Gooie Kablooie")
+    assert gooie.stage == "launched"
+    _mark(db, "901B0201.102")
+    gooie, = by_kind(journeys(db), "Gooie Kablooie")
+    assert gooie.stage == "ignored by the hub game"
+
+
+def test_an_ignored_kill_notice_does_not_close_the_gooie(db, league):
+    """F13: a Gooie Destroyed notice the hub's game threw away is no kill."""
+    from tests.test_traffic import by_kind, journeys
+    _gooie_via_hub(db, league, killed=True)
+    assert {j.stage for j in by_kind(journeys(db), "Gooie Kablooie")} == {"destroyed"}
+    _mark(db, "901B0301.103")
+    stages = [j.stage for j in by_kind(journeys(db), "Gooie Kablooie")]
+    assert "destroyed" not in stages and len(stages) == 1

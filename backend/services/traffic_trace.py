@@ -130,12 +130,17 @@ class Journey:
     @property
     def stage(self) -> str:
         if self.is_gooie:
-            kinds = {e.kind for e in self.events}
+            # Progress comes only from what the hub's game took (#402 F13).
+            if self.events[-1].ignored:
+                return ("result ignored by the hub game"
+                        if self.events[-1].role == bre_packet.RESULT
+                        else "ignored by the hub game")
+            kinds = {e.kind for e in self.events if not e.ignored}
             if "Gooie Destroyed" in kinds:
                 return "destroyed"
-            if self.results:
+            if any(not e.ignored for e in self.results):
                 return "active"
-            if self.send:
+            if self.send and not self.send.ignored:
                 return "arrived" if self.send.delivered else "launched"
             return "warned" if "Gooie Warning" in kinds else "funded"
         if not self.expects_result:

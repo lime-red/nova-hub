@@ -90,9 +90,9 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
             parsed[i] = _records(data, game_letter)
         except bre_packet.PacketFormatError:
             continue          # not a file this can read; never marked
-    was_read = {i: all((_name(r.name), r.src, r.dst, r.packed, len(r.data)) in read
-                       for r in recs)
-                for i, recs in parsed.items()}
+    keys = {i: {(_name(r.name), r.src, r.dst, r.packed, len(r.data)) for r in recs}
+            for i, recs in parsed.items()}
+    was_read = {i: k <= read for i, k in keys.items()}
     out, unaccounted = [], set()
     for node in sorted(nodes):
         mine = [i for i, (p, _) in enumerate(handed)
@@ -102,6 +102,12 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
         # from a file the game did read, and the transcript doesn't say how
         # many files it skipped.
         if len(left) != 1:
+            unaccounted.add(node)
+            continue
+        # And the transcript must not hold a record only that file could have
+        # given: then the game read it, and a cut line hides the one it didn't.
+        others = set().union(*(k for j, k in keys.items() if j != left[0]))
+        if (keys[left[0]] & read) - others:
             unaccounted.add(node)
             continue
         for i in left:

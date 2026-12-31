@@ -682,9 +682,15 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
                 s.game = _ib_view(db, league, board, hub, data_dir, games.get(league.id))
             else:
                 s.game = _sr_view(listings, league, index, hub_index)
-                if s.game is not None and not is_hub:
-                    _fill_direct(db, league, s.game, board, hub)
-                    s.game.ignored = ignored.get((league.id, board), [])
+                if not is_hub:
+                    lost = ignored.get((league.id, board), [])
+                    # An ignore is known from the run even when the run got
+                    # no BBSINFO or ROUTEINFO stored (#402 F12).
+                    if s.game is None and lost:
+                        s.game = GameView(source="bbsinfo")
+                    if s.game is not None:
+                        _fill_direct(db, league, s.game, board, hub)
+                        s.game.ignored = lost
         s.state, s.state_detail = _state(s, now, since, is_hub)
         out.append(s)
     return out

@@ -59,7 +59,7 @@ function badge(r: LeagueStatusRow): string {
 
 function gameText(r: LeagueStatusRow): string {
   const g = r.game
-  if (!g) return 'No listing yet'
+  if (!g || (g.source === 'bbsinfo' && !g.as_of)) return 'No listing yet'
   if (!g.heard) return g.source === 'bbsinfo' ? 'No recons received' : 'No TimeCheck answered'
   return `Last ${g.source === 'bbsinfo' ? 'recon' : 'TimeCheck'} ${ago(g.last_heard)}`
 }

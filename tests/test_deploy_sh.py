@@ -354,11 +354,27 @@ def test_a_second_deploy_stops_while_one_is_running(hub, tmp_path):
 
 # ── a venv with no interpreter (#390) ────────────────────────────────────
 
+def _no_python_path(tmp_path):
+    """A folder of the tools deploy.sh uses, with no Python among them."""
+    bare = tmp_path / "bare"
+    bare.mkdir(exist_ok=True)
+    for tool in ("git", "sh", "flock", "date", "mktemp", "readlink", "cat", "grep", "sed",
+                 "awk", "ls", "rm", "mv", "cut", "tail", "head", "dirname", "basename",
+                 "tr", "wc", "du", "find", "printf", "sort", "mkdir", "timeout"):
+        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True,
+                               text=True).stdout.strip()
+        if found.startswith("/") and not (bare / tool).exists():
+            (bare / tool).symlink_to(found)
+    return str(bare)
+
+
 def test_a_venv_with_no_interpreter_can_still_be_rebuilt(hub, tmp_path):
     """#390: config.toml and the backup were read with .venv/bin/python, so a
     rebuild cut short after uv removed it stopped every retry before uv."""
     _push_branch_with_pin(hub, "3.14")
     (hub.live / ".venv" / "bin" / "python").unlink()
+    # The host's python3 is this one, whatever else is on PATH (#395 F2).
+    (tmp_path / "bin" / "python3").symlink_to(sys.executable)
     result, calls = hub("--ref", "next", FAKE_PLAN=REBUILD, FAKE_PNPM="ok",
                         NOVA_HUB_ALLOW_VENV_LOSSES="1")
     assert "the venv has no working Python" in result.stdout, result.stdout
@@ -369,17 +385,17 @@ def test_a_venv_with_no_interpreter_can_still_be_rebuilt(hub, tmp_path):
 def test_with_no_python_at_all_it_stops_before_anything_moves(hub, tmp_path):
     _push_branch_with_pin(hub, "3.14")
     (hub.live / ".venv" / "bin" / "python").unlink()
-    bare = tmp_path / "bare"
-    bare.mkdir()
-    for tool in ("git", "sh", "flock", "date", "mktemp", "readlink", "cat", "grep", "sed",
-                 "awk", "ls", "rm", "mv", "cut", "tail", "head", "dirname", "basename",
-                 "tr", "wc", "du", "find", "printf", "sort", "mkdir"):
-        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True,
-                               text=True).stdout.strip()
-        if found.startswith("/"):
-            (bare / tool).symlink_to(found)
     result, calls = hub("--ref", "next", FAKE_PLAN=IN_PLACE,
-                        PATH=f"{tmp_path / 'bin'}:{bare}")
+                        PATH=f"{tmp_path / 'bin'}:{_no_python_path(tmp_path)}")
     assert result.returncode == 1
     assert "STOP: no Python with tomllib and sqlite3" in result.stdout, result.stdout
     assert not any(c.startswith("uv sync") for c in calls)
+
+
+def test_the_status_view_needs_no_python(hub, tmp_path):
+    """#395 F1: with no Python at all, deploy.sh with no arguments still shows
+    where the hub is."""
+    (hub.live / ".venv" / "bin" / "python").unlink()
+    result, _ = hub(PATH=f"{tmp_path / 'bin'}:{_no_python_path(tmp_path)}")
+    assert result.returncode == 0, result.stdout
+    assert "Usage: deploy.sh" in result.stdout

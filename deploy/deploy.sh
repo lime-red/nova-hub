@@ -150,13 +150,6 @@ tool_python() {
   done
   return 0
 }
-PY=$(tool_python)
-if [ -z "$PY" ]; then
-  echo "STOP: no Python with tomllib and sqlite3 here: not the venv's, not uv's, not python3."
-  echo "Nothing has changed."
-  exit 1
-fi
-[ "$PY" = .venv/bin/python ] || echo "the venv has no working Python: using $PY until it is synced"
 
 # The database is wherever config.toml says, not assumed.
 database_path() {
@@ -221,6 +214,15 @@ if [ "$MODE" = show ]; then
   echo "Usage: deploy.sh [<tag> | --ref <branch|commit> | --here]"
   exit 0
 fi
+
+# Chosen only by a deploy: the status view above needs no Python (#395 F1).
+PY=$(tool_python)
+if [ -z "$PY" ]; then
+  echo "STOP: no Python with tomllib and sqlite3 here: not the venv's, not uv's, not python3."
+  echo "Nothing has changed."
+  exit 1
+fi
+[ "$PY" = .venv/bin/python ] || echo "the venv has no working Python: using $PY until it is synced"
 
 DB=$(database_path)
 # Before anything moves: a missing tool found halfway through would leave the

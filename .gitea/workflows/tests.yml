@@ -1,5 +1,5 @@
 # Fast checks. No dosemu, no games, no network - everything here runs anywhere
-# Python 3.12 does, in a few seconds.
+# Python 3.14 does, in a few seconds.
 #
 # The live rig is deliberately NOT here; it needs real dosemu and real game
 # installs under real unix users. See live-rig.yml.
@@ -37,7 +37,7 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version-file: ".python-version"
 
       - name: Install dependencies
         # Exactly what uv.lock says, dev group included (pytest, sr-harness).
@@ -45,7 +45,7 @@ jobs:
         # pinned so a new release cannot change how the lock is read.
         run: |
           python -m pip install uv==0.9.22
-          uv sync --locked --python 3.12
+          uv sync --locked
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: requirements.txt is the lock's export

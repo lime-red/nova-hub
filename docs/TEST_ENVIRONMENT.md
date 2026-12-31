@@ -40,7 +40,7 @@ table is what actually holds.
 | — | BRE **banks the day's gold automatically** at the end of a turn, so a realm that has just played reads `Gold: 0` with a full account. Any "is this realm broke?" logic has to read gold *plus* bank. |
 | — | `(7) Send Messages` on the main menu is **local to the planet** — it asks `(A-Y,Z=All) Send to:` and never leaves the board. Interplanetary mail, the kind that becomes a packet, is `(9) InterPlanetary Ops` → `(7) Send Message` → a scope, of which `(3) All Planets` needs no planet number. |
 | — | `(9)` → `(1) View IPScores` is a *menu of reports*, not a listing. Only the `Top Players by ...` reports name individual realms; the `Top Planets by ...` ones are per-board totals. |
-| The rig runs on the repo's pinned dependencies | It does now, exactly: the rig venv is synced from `uv.lock` (`run.sh --setup`), with the `dev` and `rig` dependency groups on top. For a long time it could not -- the product pinned `aiohttp==3.10.0`, which has no wheel for the rig's python 3.13 -- and drifted. See §11. |
+| The rig runs on the repo's pinned dependencies | It does now, exactly: the rig venv is synced from `uv.lock` (`run.sh --setup`), with the `dev` and `rig` dependency groups on top. For a long time it could not -- the product pinned `aiohttp==3.10.0`, which had no wheel for the rig's python 3.13 then -- and drifted. See §11. |
 | — | Re-running while a packet is still pending in OUTBOUND **rewrites it in place and keeps its number** — 176 → 232 → 288 bytes under one filename. A packet sitting in a game outbound folder is not a finished artefact; its contents change until something collects it. |
 
 ---
@@ -377,7 +377,8 @@ and the next run exits 1 having printed nothing about why.
 
 ## 11. The rig interpreter
 
-`/srv/novatest/venv` on novatest-hl, python 3.13, **owned by `novahub-t`** (the
+`/srv/novatest/venv` on novatest-hl, on the Python the repo pins in
+`.python-version` (3.14 since #314), **owned by `novahub-t`** (the
 rig owner, which is who `run.sh` runs as) and readable by every node user, who
 reach it through `sudo -u`. One venv per machine, not per checkout: the node
 users have to be able to execute it, and each one's game tree is private to
@@ -414,13 +415,26 @@ rather than a half-built host.
 
 uv itself is `/usr/local/bin/uv` on the rig (`UV=` overrides it).
 
+Debian 13 ships python 3.13, so uv fetches the pinned Python itself. uv's own
+store is under `novahub-t`'s home, which is private, and a venv built on it
+would be out of the node users' reach. So `--setup` puts the interpreter in
+**`/srv/novatest/python`** (`NOVATEST_PYTHON_STORE=` overrides it), opens the
+store and the venv to every user, and checks that each folder above the
+interpreter can be passed through. When the venv is on another Python than the
+pin, `--setup` empties it and makes it afresh in place: uv's own rebuild deletes
+the folder, which needs write access to root's `/srv/novatest`, and on
+2026-12-31 it emptied the venv before failing. Root makes the store once:
+
+```sh
+sudo install -d -o novahub-t -g novahub-t -m 755 /srv/novatest/python
+```
+
 ### Rebuilding the venv from scratch
 
 ```sh
-sudo install -d -o novahub-t -g novahub-t /srv/novatest/venv
-sudo -u novahub-t python3.13 -m venv /srv/novatest/venv
+sudo install -d -o novahub-t -g novahub-t -m 755 /srv/novatest/python /srv/novatest/venv
 sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --setup --collect-only -q
-sudo chmod -R a+rX /srv/novatest/venv
+sudo -u node02 /srv/novatest/venv/bin/python -V
 ```
 
 ### The unit suite on the rig

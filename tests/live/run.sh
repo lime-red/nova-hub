@@ -12,7 +12,8 @@
 # once-per-machine step; every run after that restores from those fixtures.
 #
 # --setup syncs the rig interpreter from uv.lock: the product's own versions,
-# plus the dev and rig groups (pytest, bre-agent). It is exact, so the venv
+# plus the dev and rig groups (pytest, bre-agent), on the Python the repo pins
+# (fetched into /srv/novatest/python when the host lacks it). It is exact, so the venv
 # holds what the lock says and nothing else. Without it a missing dependency
 # surfaces as an ImportError from inside a walk, which reads like a broken test
 # rather than a half-built machine, so every run checks first and says plainly
@@ -54,11 +55,6 @@ REPO="$(cd "$LIVE_DIR/../.." && pwd)"
 PYTHON="${NOVATEST_PYTHON:-/srv/novatest/venv/bin/python}"
 UV="${UV:-$(command -v uv || echo /usr/local/bin/uv)}"
 
-if [[ ! -x "$PYTHON" ]]; then
-    echo "no rig interpreter at $PYTHON (set NOVATEST_PYTHON)" >&2
-    exit 1
-fi
-
 build=0
 setup=0
 collect=0
@@ -84,6 +80,12 @@ while (( $# )); do
     esac
     shift
 done
+
+# --setup (re)makes the interpreter, so only a run without it needs one there.
+if [[ ! -x "$PYTHON" ]] && ! (( setup )); then
+    echo "no rig interpreter at $PYTHON (set NOVATEST_PYTHON, or run with --setup)" >&2
+    exit 1
+fi
 
 # The kinds of IB build the run plays (rig/parts.py, which has the same table).
 case "$part" in
@@ -156,8 +158,52 @@ if (( setup )); then
         echo "no uv at $UV (set UV, or install it to /usr/local/bin)" >&2
         exit 1
     fi
-    UV_PROJECT_ENVIRONMENT="$(dirname "$(dirname "$PYTHON")")" \
+    # The Python itself (.python-version, #314) is uv's to fetch when the host
+    # lacks it, and uv's own store is under the rig owner's private home, where
+    # the node users could not run it through sudo -u. So it goes in a shared
+    # store, made once by root.
+    store="${NOVATEST_PYTHON_STORE:-/srv/novatest/python}"
+    if [[ ! -d "$store" || ! -w "$store" ]]; then
+        echo "no shared Python store at $store that $(id -un) can write. Make it once with:" >&2
+        echo "  sudo install -d -o $(id -un) -g $(id -gn) -m 755 $store" >&2
+        exit 1
+    fi
+    venv="$(dirname "$(dirname "$PYTHON")")"
+    # On another Python, uv rebuilds a venv by deleting its folder, which takes
+    # write access to the parent: /srv/novatest is root's, so the delete fails
+    # after emptying it (2026-12-31). Remake it in place instead.
+    want=$(tr -d '[:space:]' < "$REPO/.python-version" 2>/dev/null || true)
+    have=$("$PYTHON" -c 'import platform; print(platform.python_version())' 2>/dev/null || true)
+    if [[ -n "$want" && "$have" != "$want" && "$have" != "$want".* ]]; then
+        # Only ever a venv, or the empty folder a failed rebuild left.
+        if [[ ! -f "$venv/pyvenv.cfg" && -n "$(ls -A "$venv" 2>/dev/null)" ]]; then
+            echo "not remaking $venv on Python $want: it is not a venv (no pyvenv.cfg)" >&2
+            exit 1
+        fi
+        # Fetched before anything is deleted: a failed download leaves the
+        # working venv as it was (F4 on #380). A failure after the delete
+        # leaves it empty, which the next --setup remakes.
+        UV_PYTHON_INSTALL_DIR="$store" "$UV" python install "$want"
+        echo "remaking $venv on Python $want (it has ${have:-no working Python})" >&2
+        mkdir -p "$venv"
+        find "$venv" -mindepth 1 -delete
+        UV_PYTHON_INSTALL_DIR="$store" "$UV" venv --allow-existing --python "$want" "$venv"
+    fi
+    UV_PYTHON_INSTALL_DIR="$store" UV_PROJECT_ENVIRONMENT="$venv" \
         "$UV" sync --project "$REPO" --frozen --group dev --group rig
+    # A venv built afresh takes the umask's modes: every node user runs it.
+    chmod -R a+rX "$store" "$venv"
+    real=$(readlink -f "$PYTHON")
+    d="$real"
+    while :; do
+        mode=$(stat -c %a "$d")
+        if (( ! ( 8#$mode & 1 ) )); then
+            echo "the rig interpreter $real is out of the node users' reach: $d is mode $mode" >&2
+            exit 1
+        fi
+        [[ "$d" == / ]] && break
+        d=$(dirname "$d")
+    done
 fi
 
 # --collect: only list what the whole suite (every part) would play, with the

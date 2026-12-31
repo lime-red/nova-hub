@@ -133,8 +133,6 @@ toml==0.10.2
     # via nova-hub
 typing-extensions==4.16.0
     # via
-    #   aiohttp
-    #   aiosignal
     #   alembic
     #   anyio
     #   beautifulsoup4
@@ -144,7 +142,6 @@ typing-extensions==4.16.0
     #   pydantic-core
     #   pydantic-settings
     #   sqlalchemy
-    #   starlette
     #   typing-inspection
 typing-inspection==0.4.5
     # via

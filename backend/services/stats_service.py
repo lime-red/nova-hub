@@ -163,8 +163,12 @@ class StatsService:
 
         return labels, data
 
-    def get_client_stats(self, client_id: int, days: int = 1) -> Dict:
-        """Get stats for a specific client"""
+    def get_client_stats(self, client_id: int, days: int = 1, totals: bool = True) -> Dict:
+        """Get stats for a specific client
+
+        totals=False skips the all-time counts (total_sent, total_received
+        come back None), which the client list doesn't show (#363).
+        """
         client = self.db.query(Client).filter(Client.id == client_id).first()
         if not client:
             return None
@@ -180,9 +184,9 @@ class StatsService:
 
         if not league_bbs_map:
             return {
-                "total_sent": 0,
+                "total_sent": 0 if totals else None,
                 "sent_24h": 0,
-                "total_received": 0,
+                "total_received": 0 if totals else None,
                 "received_24h": 0,
                 "last_seen": "Never",
             }
@@ -206,11 +210,18 @@ class StatsService:
             for league_id, bbs_hex in league_bbs_map
         ]
 
-        total_sent = (
-            self.db.query(func.count(Packet.id))
-            .filter(or_(*sent_filters))
-            .scalar()
-        )
+        total_sent = total_received = None
+        if totals:
+            total_sent = (
+                self.db.query(func.count(Packet.id))
+                .filter(or_(*sent_filters))
+                .scalar()
+            ) or 0
+            total_received = (
+                self.db.query(func.count(Packet.id))
+                .filter(or_(*received_filters))
+                .scalar()
+            ) or 0
 
         sent_recent = (
             self.db.query(func.count(Packet.id))
@@ -220,12 +231,6 @@ class StatsService:
                     Packet.uploaded_at >= cutoff,
                 )
             )
-            .scalar()
-        )
-
-        total_received = (
-            self.db.query(func.count(Packet.id))
-            .filter(or_(*received_filters))
             .scalar()
         )
 
@@ -240,21 +245,20 @@ class StatsService:
             .scalar()
         )
 
-        # Last seen - any packet where this client was source or dest in any league
-        all_filters = sent_filters + received_filters
-        last_packet = (
-            self.db.query(Packet)
-            .filter(or_(*all_filters))
-            .order_by(Packet.uploaded_at.desc())
-            .first()
+        # Last seen: the newest packet this client sent or was sent, in any of
+        # its leagues. One MAX per league and direction, each the end of
+        # ix_packets_league_{source,dest}_uploaded; ORed into one query with
+        # ORDER BY, SQLite sorted every such packet ever: 1.8 s on prod (#363).
+        last_seen = max(
+            filter(None, (self.db.query(func.max(Packet.uploaded_at)).filter(f).scalar()
+                          for f in sent_filters + received_filters)),
+            default=None,
         )
 
-        last_seen = last_packet.uploaded_at if last_packet else None
-
         return {
-            "total_sent": total_sent or 0,
+            "total_sent": total_sent,
             "sent_24h": sent_recent or 0,
-            "total_received": total_received or 0,
+            "total_received": total_received,
             "received_24h": received_recent or 0,
             "last_seen": self.format_timestamp(last_seen) if last_seen else "Never",
         }

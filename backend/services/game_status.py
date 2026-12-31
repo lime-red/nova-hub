@@ -230,17 +230,24 @@ def tracking_since(db: Session) -> Optional[dt.datetime]:
 # ── the hub game's view ───────────────────────────────────────────────────
 
 def _latest_listings(db: Session, league_ids: List[int]) -> Dict[Tuple[int, str], ProcessingRunFile]:
-    if not league_ids:
-        return {}
-    newest = (
-        db.query(func.max(ProcessingRunFile.id))
-        .filter(ProcessingRunFile.league_id.in_(league_ids),
-                ProcessingRunFile.file_type.in_(("bbsinfo", "routes")),
-                ProcessingRunFile.file_data != None)
-        .group_by(ProcessingRunFile.league_id, ProcessingRunFile.file_type)
-    )
-    rows = db.query(ProcessingRunFile).filter(ProcessingRunFile.id.in_(newest)).all()
-    return {(r.league_id, r.file_type): r for r in rows}
+    """Each league's newest BBSINFO and ROUTEINFO that still has its body.
+
+    One newest-first lookup per league and listing, through
+    ix_processing_run_files_league_type: it reads the newest row or two. A
+    MAX(id) ... GROUP BY over both at once read every file the league had,
+    bodies and all, and took 1.7 s on prod (#363).
+    """
+    out = {}
+    for league_id in league_ids:
+        for file_type in ("bbsinfo", "routes"):
+            row = (db.query(ProcessingRunFile)
+                   .filter(ProcessingRunFile.league_id == league_id,
+                           ProcessingRunFile.file_type == file_type,
+                           ProcessingRunFile.file_data != None)
+                   .order_by(ProcessingRunFile.id.desc()).first())
+            if row is not None:
+                out[(league_id, file_type)] = row
+    return out
 
 
 def _sr_view(listings, league: League, index: int, hub_index: int) -> Optional[GameView]:
@@ -554,9 +561,7 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
     return out
 
 
-def for_client(db: Session, client: Client, hub_index: int,
-               data_dir: Optional[Path] = None, config: Optional[dict] = None
-               ) -> List[LeagueStatus]:
+def _client_pairs(db: Session, client: Client):
     """Every league the client is an active member of, then any it polls without being one."""
     members = (db.query(LeagueMembership)
                .filter(LeagueMembership.client_id == client.id, LeagueMembership.is_active == True)
@@ -569,7 +574,26 @@ def for_client(db: Session, client: Client, hub_index: int,
             if league is not None:
                 pairs.append((client, league, None))
     pairs.sort(key=lambda p: (p[2] is None, p[1].league_id, p[1].game_type))
-    return statuses(db, pairs, hub_index, data_dir, config)
+    return pairs
+
+
+def for_client(db: Session, client: Client, hub_index: int,
+               data_dir: Optional[Path] = None, config: Optional[dict] = None
+               ) -> List[LeagueStatus]:
+    """Every league the client is an active member of, then any it polls without being one."""
+    return statuses(db, _client_pairs(db, client), hub_index, data_dir, config)
+
+
+def for_clients(db: Session, clients: List[Client], hub_index: int,
+                data_dir: Optional[Path] = None, config: Optional[dict] = None
+                ) -> Dict[int, List[LeagueStatus]]:
+    """client id -> for_client(), in one pass: the listings and the hub's IB
+    games are read once for the lot, not once per client (#363)."""
+    pairs = [p for c in clients for p in _client_pairs(db, c)]
+    out: Dict[int, List[LeagueStatus]] = {c.id: [] for c in clients}
+    for s in statuses(db, pairs, hub_index, data_dir, config):
+        out[s.client.id].append(s)
+    return out
 
 
 def for_league(db: Session, league: League, hub_index: int,

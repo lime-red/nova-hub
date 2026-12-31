@@ -619,3 +619,62 @@ def test_the_clients_list_marks_a_bbs_with_a_league_needing_attention(world):
     _healthy_game(w)
     by_name = {c["bbs_name"]: c for c in w.http.get(f"{API}/clients").json()}
     assert by_name["Alpha"]["league_issues"] == ["902I: Never polled this league"]
+
+
+# ── the clients list, in one pass (#363) ─────────────────────────────────
+
+def test_for_clients_gives_each_client_what_for_client_does(world):
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _waiting(w, "555B0103.001", "03", dt.timedelta(days=3))
+    clients = [w.hub, w.alpha, w.bravo]
+    together = game_status.for_clients(w.db, clients, 1, w.data_dir)
+    assert set(together) == {c.id for c in clients}
+    for c in clients:
+        alone = game_status.for_client(w.db, c, 1, w.data_dir)
+        assert ([(s.league.id, s.state, s.state_detail, s.waiting) for s in together[c.id]]
+                == [(s.league.id, s.state, s.state_detail, s.waiting) for s in alone])
+    assert game_status.for_clients(w.db, [], 1, w.data_dir) == {}
+
+
+def test_a_listing_whose_body_was_purged_falls_back_to_the_one_before(world):
+    """Retention empties old file bodies; the newest with a body is the one read."""
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _listings(w, "kept")
+    w.db.query(ProcessingRunFile).filter(ProcessingRunFile.file_data == "kept").update(
+        {ProcessingRunFile.file_data: None})
+    w.db.commit()
+    assert _status(w).state == "ok" and _status(w).game.heard
+
+
+def test_the_clients_list_counts_a_day_and_finds_the_last_packet_either_way(world):
+    w = world
+    now = utcnow()
+
+    def packet(name, league, src, dest, age):
+        w.db.add(Packet(filename=name, league_id=league.id, source_bbs_index=src,
+                        dest_bbs_index=dest, sequence_number=1, file_size=1,
+                        uploaded_at=now - age))
+
+    packet("555B0201.001", w.bre, "02", "01", dt.timedelta(hours=2))      # sent, today
+    packet("555B0201.002", w.bre, "02", "01", dt.timedelta(days=3))       # sent, before
+    packet("555B0102.001", w.bre, "01", "02", dt.timedelta(hours=30))     # received, before
+    packet("902I0102.001", w.ib, "01", "02", dt.timedelta(minutes=5))     # received, newest
+    packet("555B0301.001", w.bre, "03", "01", dt.timedelta(minutes=1))    # Bravo's, not Alpha's
+    w.db.commit()
+    by_name = {c["bbs_name"]: c for c in w.http.get(f"{API}/clients").json()}
+    alpha = by_name["Alpha"]
+    assert alpha["packets_sent_24h"] == 1 and alpha["packets_received_24h"] == 1
+    from backend.services.stats_service import StatsService
+    stats = StatsService(w.db)
+    assert alpha["last_seen"] == stats.format_timestamp(now - dt.timedelta(minutes=5))
+    full = stats.get_client_stats(w.alpha.id)
+    assert full["total_sent"] == 2 and full["total_received"] == 2
+    brief = stats.get_client_stats(w.alpha.id, totals=False)
+    assert brief["total_sent"] is None and brief["total_received"] is None
+    assert {k: brief[k] for k in ("sent_24h", "received_24h", "last_seen")} == \
+        {k: full[k] for k in ("sent_24h", "received_24h", "last_seen")}
+    assert by_name["Nova Hub"]["last_seen"] == stats.format_timestamp(now - dt.timedelta(minutes=1))

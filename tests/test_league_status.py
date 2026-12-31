@@ -618,9 +618,15 @@ def test_ib_rulesets_on_the_same_protocol_still_differ(world):
 def test_ib_a_hub_game_record_newer_than_the_packets_has_no_known_protocol(world):
     """The hub game's BoardRuleset replaces the packet's; its protocol is unknown,
     so the rulesets are compared as before."""
+    import os
     w = world
     _answering(w, ruleset="00316abf", protocol=6)
-    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "22222222"}}))
+    config = _hub_game(w, {"BoardRuleset": {"Alpha #1": "22222222"}})
+    # Saved after the upload, explicitly: a file's mtime can read a hair
+    # behind utcnow() on a coarse filesystem clock (CI, #367).
+    later = (dt.datetime.now() + dt.timedelta(minutes=5)).timestamp()
+    os.utime(w.data_dir / "drive_c" / "leagues" / "I902" / "world.json", (later, later))
+    s = _ib_status(w, config)
     assert s.game.ruleset == "22222222" and s.game.protocol is None
     assert s.state == "other_rules"
 

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import sys
 from contextvars import ContextVar
 from loguru import logger
@@ -27,6 +28,11 @@ _PRIORITY = {"TRACE": 7, "DEBUG": 7, "INFO": 6, "SUCCESS": 5, "WARNING": 4,
              "ERROR": 3, "CRITICAL": 2}
 
 
+# Where journald starts an entry: the text's start, and after each LF or NUL,
+# unless nothing follows.
+_LINE_START = re.compile(r"(?:\A|(?<=[\n\x00]))(?=.)", re.S)
+
+
 def to_journal(stream) -> bool:
     """Whether `stream` is journald's own stream: systemd sets JOURNAL_STREAM
     to "<dev>:<inode>" of the stream it connected. A redirect or a terminal
@@ -41,9 +47,12 @@ def to_journal(stream) -> bool:
 
 def prefixed(text: str, level: str) -> str:
     """`text` with its priority on every line: journald stores each line as an
-    entry of its own, so a traceback's lines would otherwise read as info."""
+    entry of its own, so a traceback's lines would otherwise read as info.
+    Lines end where journald ends them, at LF and NUL only: str.splitlines
+    also splits at CR and U+2028, which would put a "<3>" inside an entry
+    (#391 F2)."""
     prefix = f"<{_PRIORITY.get(level, 6)}>"
-    return "".join(prefix + line for line in text.splitlines(keepends=True))
+    return _LINE_START.sub(prefix, text)
 
 
 def _journal_sink(stream):

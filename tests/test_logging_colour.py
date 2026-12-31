@@ -24,6 +24,8 @@ def test_no_ansi_when_stdout_is_not_a_terminal(capsys):
 # ── journald priority (#323) ─────────────────────────────────────────────
 
 import logging
+
+import pytest
 import os
 
 from backend import logging_config
@@ -96,3 +98,14 @@ def test_uvicorns_handlers_on_the_journal_get_the_priority(tmp_path, monkeypatch
     assert any(l == "<3>ValueError: bad" for l in lines)
     assert not any(l.startswith("<3><3>") for l in lines)
     assert other.read().startswith("Exception in ASGI application")
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("a\nb\n", "<3>a\n<3>b\n"),
+    ("before\x00after", "<3>before\x00<3>after"),     # journald ends an entry at NUL
+    ("one\rentry\u2028still\n", "<3>one\rentry\u2028still\n"),   # but not at CR or U+2028
+    ("", ""),
+    ("x\n\ny", "<3>x\n<3>\n<3>y"),
+])
+def test_the_prefix_goes_where_journald_starts_an_entry(text, expected):
+    assert logging_config.prefixed(text, "ERROR") == expected

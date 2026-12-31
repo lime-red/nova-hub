@@ -400,6 +400,10 @@ export const imagesApi = {
 
   check: (id: number) => api.post<{ dirname: string; problems: string[] }>(`/images/${id}/check`),
 
+  // A plain link: the browser saves the archive as it comes, however large,
+  // with the session cookie for the login. The hub names the file.
+  downloadUrl: (id: number) => `${api.defaults.baseURL}/images/${id}/download`,
+
   remove: (id: number) => api.delete(`/images/${id}`),
 }
 

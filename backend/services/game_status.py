@@ -232,21 +232,27 @@ def tracking_since(db: Session) -> Optional[dt.datetime]:
 def _latest_listings(db: Session, league_ids: List[int]) -> Dict[Tuple[int, str], ProcessingRunFile]:
     """Each league's newest BBSINFO and ROUTEINFO that still has its body.
 
-    One newest-first lookup per league and listing, through
-    ix_processing_run_files_league_type: it reads the newest row or two. A
-    MAX(id) ... GROUP BY over both at once read every file the league had,
+    One statement per league, so a run committing both listings is seen
+    either whole or not at all: two statements could straddle the commit and
+    pair the new ROUTEINFO with no BBSINFO. Each listing is a newest-first
+    lookup through ix_processing_run_files_league_type that reads the newest
+    row or two. A MAX(id) ... GROUP BY read every file the league had,
     bodies and all, and took 1.7 s on prod (#363).
     """
+    F = ProcessingRunFile
+
+    def newest(league_id: int, file_type: str):
+        return (db.query(F.id)
+                .filter(F.league_id == league_id, F.file_type == file_type,
+                        F.file_data != None)
+                .order_by(F.id.desc()).limit(1)
+                .scalar_subquery())
+
     out = {}
     for league_id in league_ids:
-        for file_type in ("bbsinfo", "routes"):
-            row = (db.query(ProcessingRunFile)
-                   .filter(ProcessingRunFile.league_id == league_id,
-                           ProcessingRunFile.file_type == file_type,
-                           ProcessingRunFile.file_data != None)
-                   .order_by(ProcessingRunFile.id.desc()).first())
-            if row is not None:
-                out[(league_id, file_type)] = row
+        for row in db.query(F).filter((F.id == newest(league_id, "bbsinfo"))
+                                      | (F.id == newest(league_id, "routes"))):
+            out[(league_id, row.file_type)] = row
     return out
 
 
@@ -406,9 +412,12 @@ def _fill_queue(db: Session, s: LeagueStatus, board: str) -> None:
     waiting = (db.query(Packet)
                .filter(Packet.league_id == s.league.id, Packet.dest_bbs_index == board,
                        Packet.processed_at != None, Packet.downloaded_at == None))
-    s.waiting = waiting.count()
-    if s.waiting:
-        rows = waiting.order_by(Packet.processed_at.asc()).limit(WAITING_LISTED).all()
+    # The rows first, and the count only past what they list: one read for
+    # the usual short queue, and no count that the rows can fall short of
+    # when a download commits in between (#363).
+    rows = waiting.order_by(Packet.processed_at.asc()).limit(WAITING_LISTED).all()
+    s.waiting = len(rows) if len(rows) < WAITING_LISTED else max(waiting.count(), len(rows))
+    if rows:
         s.oldest_waiting_at = rows[0].processed_at
         s.waiting_packets = [WaitingPacket(r.filename, r.processed_at) for r in rows]
     s.last_downloaded_at = (db.query(func.max(Packet.downloaded_at))

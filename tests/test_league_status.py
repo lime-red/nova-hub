@@ -678,3 +678,38 @@ def test_the_clients_list_counts_a_day_and_finds_the_last_packet_either_way(worl
     assert {k: brief[k] for k in ("sent_24h", "received_24h", "last_seen")} == \
         {k: full[k] for k in ("sent_24h", "received_24h", "last_seen")}
     assert by_name["Nova Hub"]["last_seen"] == stats.format_timestamp(now - dt.timedelta(minutes=1))
+
+
+def test_a_queue_longer_than_the_list_is_counted_whole(world):
+    w = world
+    for n in range(game_status.WAITING_LISTED + 3):
+        _waiting(w, f"555B0102.{n:03d}", "02", dt.timedelta(minutes=60 - n))
+    s = _status(w)
+    assert s.waiting == game_status.WAITING_LISTED + 3
+    assert len(s.waiting_packets) == game_status.WAITING_LISTED
+    assert s.waiting_packets[0].filename == "555B0102.000"
+    assert s.oldest_waiting_at == s.waiting_packets[0].processed_at
+
+
+def test_the_clients_list_reads_one_snapshot(tmp_path):
+    """A commit landing while the list is read is not half seen (#363 F1)."""
+    from backend.core.database import read_snapshot
+    engine = create_engine(f"sqlite:///{tmp_path / 'snap.db'}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    reader, writer = Session(), Session()
+    try:
+        read_snapshot(reader)
+        read_snapshot(reader)                       # a second call is harmless
+        assert reader.query(Client).count() == 0
+        writer.add(Client(client_id="late", client_secret="x", bbs_name="Late"))
+        writer.commit()
+        assert reader.query(Client).count() == 0, "the reader still sees its snapshot"
+        reader.rollback()
+        assert reader.query(Client).count() == 1, "and the next one sees the commit"
+    finally:
+        reader.close()
+        writer.close()
+        engine.dispose()

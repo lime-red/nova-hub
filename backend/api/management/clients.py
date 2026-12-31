@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.api.management.claim import public_url, utc
 from backend.core.config import get_config
-from backend.core.database import get_db
+from backend.core.database import get_db, read_snapshot
 from backend.core.scope import Scope, get_scope
 from backend.core.security import get_password_hash, require_admin
 from backend.logging_config import get_logger
@@ -59,7 +59,8 @@ router = APIRouter()
 
 # A plain def, so FastAPI runs it in its thread pool: as an async def its
 # database work held the event loop, and every other request, the clients'
-# polls included, waited behind it (#363).
+# polls included, waited behind it (#363). In a thread it no longer runs
+# alone, so it reads from one snapshot (read_snapshot).
 @router.get("", response_model=List[ClientResponse], summary="List All Clients")
 def list_clients(
     scope: Scope = Depends(get_scope),
@@ -76,6 +77,7 @@ def list_clients(
       -b cookies.txt
     ```
     """
+    read_snapshot(db)
     stats_service = StatsService(db)
     query = db.query(Client)
     if not scope.is_admin:
@@ -88,7 +90,7 @@ def list_clients(
     found = game_status.for_clients(db, clients, hub_index, data_dir, config)
     client_list = []
     for client in clients:
-        client_stats = stats_service.get_client_stats(client.id, days=1, totals=False)
+        client_stats = stats_service.get_client_stats(client.id, days=1, totals=False) or {}
         issues = [f"{s.league.league_id}{s.league.game_type}: {game_status.STATES[s.state]}"
                   for s in found[client.id] if s.state != "ok"]
         client_list.append(

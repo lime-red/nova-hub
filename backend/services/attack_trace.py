@@ -58,7 +58,10 @@ def from_hub(packet: Packet) -> bool:
     is checked against the uploader's membership, and no member holds the
     hub's, so the filename can be believed."""
     from backend.core.config import get_config
-    return packet.source_bbs_index.upper() == get_config().hub.bbs_index.upper()
+    # Imported here: providers import this module. bbs_index is decimal, packet
+    # names hex, so a hub on 10 is "0A" here (#388).
+    from backend.services.providers.base import hub_hex
+    return packet.source_bbs_index.upper() == hub_hex(get_config())
 
 
 def trusted(rec: bre_packet.Record, packet: Packet, hub: bool) -> bool:

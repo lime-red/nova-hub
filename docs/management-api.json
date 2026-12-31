@@ -9862,6 +9862,45 @@
         ]
       }
     },
+    "/api/v1/images/{image_id}/download": {
+      "get": {
+        "description": "The image as an archive, the same as make_golden.py writes and Upload takes\nin. Admins only: a BRE or FE image carries the game's registration keys.\nThe image is checked against its manifest first, and every download is\nrecorded in the audit log.\n\n**Returns:** the archive, `<dirname>.tar.gz`; 404 if there is no such\nimage; 409 if its files no longer match its manifest",
+        "operationId": "download_api_v1_images__image_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "title": "Image Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/gzip": {}
+            },
+            "description": "the image archive, <dirname>.tar.gz"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Image",
+        "tags": [
+          "Management API - Images"
+        ]
+      }
+    },
     "/api/v1/leagues": {
       "get": {
         "description": "List all leagues with member counts\n\n**Returns:** List of all leagues\n\n**Example:**\n```bash\ncurl -X GET \"https://hub.example.com/management/api/v1/leagues\" \\\n  -b cookies.txt\n```",

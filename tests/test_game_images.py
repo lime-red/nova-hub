@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import shutil
 import tarfile
 import zipfile
 from pathlib import Path
@@ -301,6 +302,8 @@ async def test_a_fetch_logs_in_and_lands_the_archive_for_import(tmp_path, db_ses
 # -- the API ------------------------------------------------------------------
 
 from tests.test_league_members_api import _as_sysop, api  # noqa: E402,F401
+from backend.core.security import get_current_user  # noqa: E402
+from main import app, management_app, service_app  # noqa: E402
 
 IMAGES = "/management/api/v1/images"
 
@@ -381,3 +384,57 @@ def test_images_are_for_admins_only(images_api):
     _as_sysop()
     assert client.get(IMAGES).status_code == 403
     assert client.post(f"{IMAGES}/upload", files={"file": ("x.tar.gz", b"x")}).status_code == 403
+
+
+def test_an_admin_downloads_an_image_as_upload_takes_it(images_api, tmp_path):
+    """#361. What comes down imports again, byte for byte, and nothing is left
+    in the images folder but the image."""
+    from backend.models.database import AuditEvent, GameImage
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+
+    r = client.get(f"{IMAGES}/{image_id}/download")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/gzip"
+    assert 'filename="bre-t1.tar.gz"' in r.headers["content-disposition"]
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]
+    events = db.query(AuditEvent).filter(AuditEvent.action == "image.downloaded").all()
+    assert [e.target_id for e in events] == [image_id]
+
+    # The same archive into an empty hub: the same image, every file checked.
+    db.query(GameImage).delete()
+    db.commit()
+    shutil.rmtree(tmp_path / "images" / "bre-t1")
+    r = client.post(f"{IMAGES}/upload", files={"file": ("bre-t1.tar.gz", r.content)})
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] and r.json()["image"]["dirname"] == "bre-t1"
+    assert (tmp_path / "images" / "bre-t1" / "BRE.EXE").read_bytes() == b"MZ" + bytes(range(64))
+
+
+def test_a_changed_image_is_not_downloaded(images_api, tmp_path):
+    from backend.models.database import AuditEvent
+    client, db, config = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+    (tmp_path / "images" / "bre-t1" / "BRE.EXE").write_bytes(b"MZ patched")
+
+    r = client.get(f"{IMAGES}/{image_id}/download")
+    assert r.status_code == 409 and "BRE.EXE does not match the manifest" in r.json()["detail"]
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == ["bre-t1"]
+    assert db.query(AuditEvent).filter(AuditEvent.action == "image.downloaded").count() == 0
+    assert client.get(f"{IMAGES}/{image_id + 1}/download").status_code == 404
+
+
+def test_only_a_logged_in_admin_downloads_an_image(images_api, tmp_path):
+    client, _, _ = images_api
+    archive = pack_image(_image(tmp_path / "build"), tmp_path)
+    image_id = client.post(f"{IMAGES}/upload", files={"file": (archive.name, archive.read_bytes())}
+                           ).json()["image"]["id"]
+    _as_sysop()
+    assert client.get(f"{IMAGES}/{image_id}/download").status_code == 403
+    for a in (app, service_app, management_app):
+        a.dependency_overrides.pop(get_current_user, None)
+    assert client.get(f"{IMAGES}/{image_id}/download").status_code == 401

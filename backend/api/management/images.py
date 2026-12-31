@@ -6,11 +6,14 @@ file against the image's manifest: an upload, an archive dropped into
 backend/services/game_images.py.
 """
 
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_config
@@ -36,6 +39,7 @@ from backend.services.game_images import (
     delete_image,
     image_folder,
     import_archive,
+    pack_image,
     read_manifest,
     waiting_archives,
 )
@@ -214,6 +218,50 @@ async def check(
     logger.info(f"Check of image {image.dirname} by {current_user.username}: "
                 + ("; ".join(problems) or "ok"))
     return ImageCheck(dirname=image.dirname, problems=problems)
+
+
+# A plain def: packing an image is disk and CPU work, kept off the event loop.
+@router.get("/{image_id}/download", response_class=FileResponse, summary="Download Image",
+            responses={200: {"content": {"application/gzip": {}},
+                             "description": f"the image archive, <dirname>{ARCHIVE}"}})
+def download(
+    image_id: int,
+    request: Request,
+    current_user: SysopUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    The image as an archive, the same as make_golden.py writes and Upload takes
+    in. Admins only: a BRE or FE image carries the game's registration keys.
+    The image is checked against its manifest first, and every download is
+    recorded in the audit log.
+
+    **Returns:** the archive, `<dirname>.tar.gz`; 404 if there is no such
+    image; 409 if its files no longer match its manifest
+    """
+    image = _image(db, image_id)
+    config = get_config()._raw
+    images = games_config(config).images
+    images.mkdir(parents=True, exist_ok=True)
+    # Next to the images, not in /tmp: an image can be far larger than a
+    # tmpfs. The INCOMING prefix keeps it out of the waiting list.
+    tmp = Path(tempfile.mkdtemp(prefix=INCOMING, dir=images))
+    try:
+        archive = pack_image(image_folder(config, image), tmp)
+        audit.record(db, "image.downloaded", actor=current_user, target=image, request=request)
+        db.commit()
+    except ImageError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        db.rollback()
+        logger.warning(f"Download of image {image.dirname} by {current_user.username} "
+                       f"refused: {e}")
+        raise HTTPException(status_code=409, detail=f"{e}. Check the image to see what changed.")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    logger.info(f"Image {image.dirname} downloaded by {current_user.username}")
+    return FileResponse(archive, filename=archive.name, media_type="application/gzip",
+                        background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
 
 @router.delete("/{image_id}", status_code=204, summary="Delete Image")

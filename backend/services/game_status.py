@@ -61,7 +61,8 @@ STATES = {
     "held": "Hub is holding its packets",
     "below_min": "Below the league's minimum version",
     "game_silent": "Hub game has not heard from it",
-    "other_rules": "Playing by other rules",
+    "rules_pending": "Updated; waiting for the hub's next packet",
+    "other_rules": "Ruleset differs from the league's",
     "routes_around_hub": "Sends mail around the hub",
     "out_of_date": "Game version differs from the hub's",
     "ok": "OK",
@@ -186,6 +187,11 @@ class GameView:
     # IB only, from the board's packets and the hub's game (ib_hub_game).
     ruleset: Optional[str] = None                 # the rules the board says it plays
     league_ruleset: Optional[str] = None          # the rules the hub's game sends
+    # The protocol each side stated alongside its ruleset. A fingerprint is
+    # computed per protocol, so two sides on different protocols can differ
+    # with identical settings (#344). None: the packet didn't say.
+    protocol: Optional[int] = None
+    hub_protocol: Optional[int] = None
     min_version: Optional[str] = None             # the league's MinBoardVersion
     notice: Optional[str] = None                  # the hub game's last bounce to it
     notice_at: Optional[dt.datetime] = None
@@ -340,7 +346,9 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
         if p is None:
             continue
         name = p.get("FromBoard")
-        view.ruleset = view.ruleset or ib_packet._str(p.get("Ruleset"))
+        if view.ruleset is None and ib_packet._str(p.get("Ruleset")):
+            view.ruleset = ib_packet._str(p.get("Ruleset"))
+            view.protocol = ib_packet._int(p.get("Protocol"))
         # Two kinds of TimeCheck show the board's game ran: a probe of its own
         # (From is the board; Sent is its own clock, so the moment it ran), and
         # its echo of a probe sent to it (To is the board; Sent is the prober's
@@ -369,6 +377,8 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
         if p is not None and p.get("Version"):
             view.hub_version = ib_packet._str(p.get("Version"))
             view.league_ruleset = ib_packet._str(p.get("Ruleset"))
+            if view.league_ruleset:
+                view.hub_protocol = ib_packet._int(p.get("Protocol"))
             break
     # A bounce: the hub's game refused the board's packet and said why, to it.
     bounced = (db.query(Packet)
@@ -383,12 +393,17 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
             break
     if hub_game is not None:
         view.min_version = hub_game.min_board_version
-        view.league_ruleset = view.league_ruleset or hub_game.ruleset
+        if not view.league_ruleset and hub_game.ruleset:
+            view.league_ruleset = hub_game.ruleset
+            view.hub_protocol = hub_game.protocol
         b = hub_game.board_at(int(board, 16))
         if b is not None:
             view.last_accepted = b.last_packet
             view.version = view.version or b.version
-            view.ruleset = b.ruleset or view.ruleset
+            if b.ruleset and b.ruleset != view.ruleset:
+                # The hub game's own record, newer than the packets read:
+                # which protocol it was stated under is unknown.
+                view.ruleset, view.protocol = b.ruleset, None
             view.held = dict(b.held)
             view.protocol_held = b.protocol_held
             view.round_trip_days = b.round_trip_days
@@ -496,8 +511,17 @@ def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
         # IB boards may run any version from the league's minimum up, so a
         # version unlike the hub's is not a fault; rules unlike the league's are.
         if not is_hub and g.ruleset and g.league_ruleset and g.ruleset != g.league_ruleset:
-            return "other_rules", (f"plays {g.ruleset}, league {g.league_ruleset}"
-                                   + (f". It was told: {g.notice}" if g.notice else ""))
+            told = f". It was told: {g.notice}" if g.notice else ""
+            # Fingerprints from different protocols are not comparable: right
+            # after a game update the two sides differ with the same settings.
+            if g.protocol is not None and g.hub_protocol is not None \
+                    and g.protocol != g.hub_protocol:
+                return "rules_pending", (f"board states protocol {g.protocol}, the hub's last "
+                                         f"packet protocol {g.hub_protocol}; the rulesets are "
+                                         f"compared once both state the same one" + told)
+            return "other_rules", (f"board's ruleset {g.ruleset}, league's {g.league_ruleset}. "
+                                   "Normal for a short time after a game update or a rules "
+                                   "change" + told)
         return "ok", None
     if g is not None and g.version and g.hub_version and g.version != g.hub_version:
         return "out_of_date", f"{g.version}, hub {g.hub_version}"

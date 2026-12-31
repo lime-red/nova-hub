@@ -544,13 +544,14 @@ def _ib_status(w, config):
                 if r.league.id == w.ib.id)
 
 
-def _answering(w, version="0.2.6", ruleset="9d74df21"):
+def _answering(w, version="0.2.6", ruleset="9d74df21", protocol=None):
     _poll(w, w.ib.id)
     _ib_packet(w, "L902-1-1-0.BRP", "01", "00",
                {"FromBoard": "Nova Hub", "Version": "0.2.7", "Ruleset": "9d74df21",
                 "Protocol": 5})
     _ib_packet(w, "L902-2-1-0.BRP", "02", "01", {
         "FromBoard": "Alpha #1", "Version": version, "Ruleset": ruleset,
+        **({"Protocol": protocol} if protocol is not None else {}),
         "TimeChecks": [{"From": "Alpha #1", "To": "Nova Hub",
                         "Sent": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")}]})
 
@@ -587,9 +588,41 @@ def test_ib_other_rules_when_its_ruleset_is_not_the_leagues(world):
     s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "11111111"},
                                     "TravelTimes": {"Alpha #1": 0.5},
                                     "TravelSeen": {"Alpha #1": "2026-11-01T04:54:02Z"}}))
-    assert (s.state, s.state_detail) == ("other_rules", "plays 11111111, league 9d74df21")
+    assert (s.state, s.state_detail) == (
+        "other_rules", "board's ruleset 11111111, league's 9d74df21. Normal for a short time "
+                       "after a game update or a rules change")
     assert s.game.round_trip_days == 0.5
     assert s.game.round_trip_seen == dt.datetime(2026, 11, 1, 4, 54, 2)
+
+
+def test_ib_rulesets_on_different_protocols_are_not_compared(world):
+    """#344: right after a game update the board's fingerprint and the hub's
+    differ with identical settings. Neutral, not a warning."""
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "00316abf"}}))
+    assert s.state == "rules_pending"
+    assert s.state_detail == ("board states protocol 6, the hub's last packet protocol 5; "
+                              "the rulesets are compared once both state the same one")
+    assert (s.game.protocol, s.game.hub_protocol) == (6, 5)
+    assert game_status.STATES["rules_pending"] == "Updated; waiting for the hub's next packet"
+
+
+def test_ib_rulesets_on_the_same_protocol_still_differ(world):
+    w = world
+    _answering(w, ruleset="00316abf", protocol=5)
+    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "00316abf"}}))
+    assert s.state == "other_rules" and s.state_detail.startswith("board's ruleset 00316abf")
+
+
+def test_ib_a_hub_game_record_newer_than_the_packets_has_no_known_protocol(world):
+    """The hub game's BoardRuleset replaces the packet's; its protocol is unknown,
+    so the rulesets are compared as before."""
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "22222222"}}))
+    assert s.game.ruleset == "22222222" and s.game.protocol is None
+    assert s.state == "other_rules"
 
 
 def test_ib_with_no_hub_game_configured_reads_the_packets_alone(world):

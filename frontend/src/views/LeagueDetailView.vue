@@ -124,12 +124,15 @@ const deleteConfirmValid = computed(() => deleteConfirmInput.value === confirmat
 const hubEntryLine = computed(() => {
   const league = leaguesStore.currentLeague
   if (!league) return ''
-  if (league.hub_routes_mail === false) return '1'
+  // The hub's node number is [hub] bbs_index, not always 1 (#379); a member
+  // on it is left out, as the generator leaves it out.
+  const hub = league.hub_index ?? 1
+  if (league.hub_routes_mail === false) return `${hub}`
   const targets = league.members
-    .filter((m) => m.is_active && m.bbs_index)
+    .filter((m) => m.is_active && m.bbs_index && m.bbs_index !== hub)
     .map((m) => m.bbs_index)
     .sort((a, b) => a - b)
-  return targets.length ? `1 HOST ${targets.join(' ')}` : '1 HOST (no members)'
+  return targets.length ? `${hub} HOST ${targets.join(' ')}` : `${hub} HOST (no members)`
 })
 
 // The reset history needs the game's fields to label its diffs; the reset

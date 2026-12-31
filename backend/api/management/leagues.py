@@ -332,6 +332,7 @@ async def get_league(
         description=league.description,
         hub_fidonet_address=league.hub_fidonet_address,
         hub_routes_mail=league.hub_routes_mail,
+        hub_index=game_status.hub_index_from(get_config()._raw),
         **_recon_fields(league),
         dosemu_path=league.dosemu_path if scope.is_admin else None,
         game_executable=league.game_executable if scope.is_admin else None,

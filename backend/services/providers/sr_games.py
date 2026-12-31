@@ -20,7 +20,9 @@ from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter, nodelist_game
 from backend.services.league_games import league_game
 from backend.services.packet_service import parse_packet_filename
-from backend.services.providers.base import GameProvider, logger, publish_nodelist, quarantine
+from backend.services.providers.base import (
+    GameProvider, hub_hex, logger, publish_nodelist, quarantine,
+)
 
 # Written by the scores command into scores_folder; ingested after each run.
 SCORE_FILES = (
@@ -104,7 +106,8 @@ class SRGamesProvider(GameProvider):
             hub_processed_dir.mkdir(parents=True, exist_ok=True)
             hub_outbound_dir.mkdir(parents=True, exist_ok=True)
 
-            hub_index = service.config["hub"]["bbs_index"]
+            # As packet rows store a board: "10" in config is 0A here (#378).
+            hub_index = hub_hex(service.config)
 
             for packet in packets:
                 packet.processed_at = utcnow()
@@ -282,7 +285,7 @@ class SRGamesProvider(GameProvider):
         when routing it would put packets into the wrong league.
         """
         game = game_for_letter(league.game_type)
-        hub_index = service.config["hub"]["bbs_index"]
+        hub_index = hub_hex(service.config)  # as packet names write it (#378)
 
         for packet_file in sorted(outbound_dir.glob("*")):
             if not packet_file.is_file():

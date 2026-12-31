@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.clock import utcnow
 from backend.core.config import get_config
+from backend.services.providers.base import hub_hex
 from backend.core.database import get_db
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
@@ -67,7 +68,7 @@ async def list_traffic(
     A journey is a send and its result (an op, a trade deal), a Gooie from its
     funding News to its kill, or a single event (a message, a Spy Guy).
     """
-    hub_index = get_config().get("hub", {}).get("bbs_index", "01")
+    hub_index = hub_hex(get_config())  # as packet rows store it (#378)
     since = utcnow() - timedelta(days=days)
     found = traffic_trace.journeys(traffic_trace.events(
         db, hub_index, league_id=league_id, since=since - LOOKBACK, planet=planet))

@@ -63,6 +63,7 @@ export interface LeagueDetail {
   description?: string
   hub_fidonet_address?: string
   hub_routes_mail?: boolean
+  hub_index?: number  // the hub's own node number, [hub] bbs_index (#379)
   recon_request?: boolean
   recon_request_minutes?: number
   recon_requested_at?: string | null

@@ -110,7 +110,7 @@ def _local_to_utc(text: str) -> Optional[dt.datetime]:
                                          "%m/%d/%Y %H:%M:%S") - dt.timedelta(days=1)
         else:
             local = dt.datetime.strptime(text, "%m/%d/%Y %H:%M:%S")
-    except ValueError:
+    except (ValueError, OverflowError):  # day 00 of January in year 1 (#385)
         return None
     return local.astimezone(dt.timezone.utc).replace(tzinfo=None)
 
@@ -238,9 +238,11 @@ def _hex(index: Optional[int]) -> Optional[str]:
 
 
 def hub_index_from(config: dict) -> int:
-    """[hub] bbs_index, written as the two hex digits of a packet name."""
+    """[hub] bbs_index, the hub's node number, read as the nodelist generator
+    reads it: decimal, so "10" is node 10 (packet names write it as 0A). It was
+    read as hex here, which took a hub on 10 for node 16 (#378)."""
     try:
-        return int(str(config.get("hub", {}).get("bbs_index", "01")), 16)
+        return int(str((config.get("hub") or {}).get("bbs_index", "01")), 10)
     except ValueError:
         return 1
 

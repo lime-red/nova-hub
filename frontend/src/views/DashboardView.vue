@@ -15,7 +15,10 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 onMounted(async () => {
   await dashboardStore.loadDashboard()
   pollTimer = setInterval(() => {
-    dashboardStore.loadDashboard()
+    // A poll waits for the load before it: a newer request makes an older
+    // one's answer stale, so polls that outpaced a slow hub would discard
+    // every answer and never finish (#397 F6).
+    if (!dashboardStore.loading) void dashboardStore.loadDashboard()
   }, POLL_INTERVAL_MS)
 })
 

@@ -116,7 +116,7 @@ async def list_attacks(
             hops=[AttackHop(is_result=h.is_result, packet_id=h.packet_id,
                             filename=h.filename, source_bbs=h.source_bbs,
                             dest_bbs=h.dest_bbs, at_hub=_iso(h.at_hub),
-                            taken=_iso(h.taken)) for h in j.hops],
+                            taken=_iso(h.taken), ignored=h.ignored) for h in j.hops],
         )
         for j in found[:limit]
     ]

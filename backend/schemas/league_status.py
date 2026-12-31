@@ -18,6 +18,39 @@ class WaitingPacketInfo(BaseModel):
     processed_at: Optional[datetime] = None
 
 
+class IgnoredRecord(BaseModel):
+    """One record of an ignored file, as a transcript lists it."""
+    type: str
+    src: int
+    dst: int
+    size: int
+
+
+class IgnoredPacketInfo(BaseModel):
+    """A packet the hub's own BRE or FE threw away as a duplicate (#402)."""
+    filename: str
+    uploaded_at: Optional[datetime] = None
+    processed_at: Optional[datetime] = None
+    run_id: Optional[int] = None
+    duplicate_of: Optional[str] = None  # None: a file from an earlier run
+    records: List[IgnoredRecord] = []
+
+
+def _ignored(g: "game_status.GameView") -> List[IgnoredPacketInfo]:
+    out = []
+    for i in g.ignored:
+        records = []
+        for r in i.records:
+            try:
+                records.append(IgnoredRecord(**r))
+            except (TypeError, ValueError):
+                continue
+        out.append(IgnoredPacketInfo(filename=i.filename, uploaded_at=_utc(i.uploaded_at),
+                                     processed_at=_utc(i.processed_at), run_id=i.run_id,
+                                     duplicate_of=i.duplicate_of, records=records))
+    return out
+
+
 class GameViewInfo(BaseModel):
     """What the hub's copy of the game says about the board, as its players see it"""
     source: str  # "bbsinfo" (BRE, FE) or "timecheck" (IB)
@@ -46,6 +79,8 @@ class GameViewInfo(BaseModel):
     protocol_held: bool = False  # held for a protocol the hub's build cannot read
     round_trip_days: Optional[float] = None  # the game's average packet round trip
     round_trip_seen: Optional[datetime] = None  # when its last probe came home
+    # BRE, FE: its packets the hub's game ignored as duplicates lately, newest first.
+    ignored: List[IgnoredPacketInfo] = []
 
 
 class LeagueStatusRow(BaseModel):
@@ -104,7 +139,7 @@ class LeagueStatusRow(BaseModel):
                 protocol=g.protocol, hub_protocol=g.hub_protocol, min_version=g.min_version,
                 notice=g.notice, notice_at=_utc(g.notice_at), last_accepted=_utc(g.last_accepted),
                 held=g.held, protocol_held=g.protocol_held, round_trip_days=g.round_trip_days,
-                round_trip_seen=_utc(g.round_trip_seen),
+                round_trip_seen=_utc(g.round_trip_seen), ignored=_ignored(g),
             ) if g else None,
             state=s.state,
             state_label=game_status.STATES[s.state],

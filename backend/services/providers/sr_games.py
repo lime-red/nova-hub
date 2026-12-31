@@ -80,6 +80,7 @@ class SRGamesProvider(GameProvider):
             # Step 1: Copy packets from hub inbound to game inbound (case-insensitive)
             # Remember what we handed the game, so step 6 can tell whether it took it.
             delivered = []
+            handed = []      # (packet, its game inbound path, its bytes): #402
             for packet in packets:
                 src = _find(hub_inbound_dir, packet.filename)
 
@@ -87,6 +88,10 @@ class SRGamesProvider(GameProvider):
                     dst = game_inbound_dir / packet.filename
                     shutil.copy2(src, dst)
                     delivered.append(dst)
+                    try:
+                        handed.append((packet, dst, src.read_bytes()))
+                    except OSError:
+                        pass
                     logger.debug(f"Copied: {src.name} -> {dst}")
                 else:
                     logger.warning(f"Source file not found in hub inbound: {packet.filename}")
@@ -162,11 +167,37 @@ class SRGamesProvider(GameProvider):
                 )
             service._unconsumed_count += len(unconsumed)
 
+            # Step 7: what the game read and threw away as a duplicate (#402).
+            self._find_ignored(league, run_id, dosemu_result.get("output") or "",
+                               [(p, data) for p, path, data in handed if not path.exists()])
+
             return dosemu_result
 
         except Exception as e:
             logger.error(f"Error processing {game_type}: {e}")
             return {"status": "error", "error": str(e)}
+
+    @staticmethod
+    def _find_ignored(league: League, run_id: int, output: str, consumed: list) -> None:
+        """Mark the packets the game ignored as duplicates. Never fatal: a
+        transcript this can't read costs the marks, not the run."""
+        from backend.services import game_ignored
+        try:
+            ignored, unaccounted = game_ignored.find(output, consumed, league.game_type)
+            game_ignored.mark(ignored, run_id)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning(f"Could not tell which files {league.full_id}'s game ignored: {exc}")
+            return
+        for i in ignored:
+            logger.warning(
+                f"{league.full_id}: the hub's game ignored {i.packet.filename} as a duplicate"
+                + (f" of {i.duplicate_of}" if i.duplicate_of else " of a file it read before")
+                + f" (run {run_id}); it held "
+                + (", ".join(f"{r['type']} {r['src']}->{r['dst']}" for r in i.records) or "nothing"))
+        for node in sorted(unaccounted):
+            logger.warning(f"{league.full_id}: the hub's game ignored a file from node {node} "
+                           f"as a duplicate (run {run_id}), and none of the files it was "
+                           f"given is left over to say which")
 
     @staticmethod
     def _report_listing_command(

@@ -473,6 +473,14 @@ class Hop:
     dest_bbs: int
     at_hub: Optional[datetime]
     taken: Optional[datetime]
+    # The hub's own game threw this packet away as a duplicate (#402): it
+    # reached the hub and went no further.
+    ignored: bool = False
+
+
+def ignored_by_hub(p, dest: int, hub: int) -> bool:
+    """A packet for the hub's own board that the hub's game ignored (#402)."""
+    return dest == hub and getattr(p, "game_ignored_run_id", None) is not None
 
 
 @dataclass
@@ -493,6 +501,9 @@ class Journey:
     attack_delivered: Optional[datetime] = None
     result_at_hub: Optional[datetime] = None
     result_delivered: Optional[datetime] = None
+    # A copy reached the hub only in a packet its game ignored (#402).
+    attack_ignored: bool = False
+    result_ignored: bool = False
     lost_attack_days: int = DEFAULT_LOST_ATTACK_DAYS
     game_type: str = "B"
     # The attacker's board clock minus the hub's; None if never measured.
@@ -516,10 +527,14 @@ class Journey:
             return "result delivered"
         if self.unheld_relay_to is not None:
             return "relay not held"
+        if self.result_ignored:
+            return "result ignored by the hub game"
         if self.result_at_hub:
             return "result awaiting pickup"
         if self.attack_delivered:
             return "awaiting result"
+        if self.attack_ignored:
+            return "attack ignored by the hub game"
         if self.attack_at_hub:
             return "attack awaiting pickup"
         return "not seen"
@@ -783,24 +798,30 @@ def journeys(db: Session, hub_index: str, league_id: Optional[int] = None,
         # A packet for the hub's own board is taken when the hub's game runs it;
         # any other is taken when that board's client downloads it.
         taken = p.processed_at if dest == hub else p.downloaded_at
+        # The hub's game threw it away: it was never taken (#402).
+        ignored = ignored_by_hub(p, dest, hub)
+        if ignored:
+            taken = None
         # A packet the hub's own game wrote reached the hub when it was
         # collected. uploaded_at is not that: the collector reuses the row when
         # a sequence number wraps, and uploaded_at keeps the first packet's time.
         source = _bbs(p.source_bbs_index)
         at_hub = (p.processed_at or p.uploaded_at) if source == hub else p.uploaded_at
-        j.hops.append(Hop(s.is_result, p.id, p.filename, source, dest, at_hub, taken))
+        j.hops.append(Hop(s.is_result, p.id, p.filename, source, dest, at_hub, taken, ignored))
         # The earliest sighting that named them: what they were when launched.
         j.attacker_name = j.attacker_name or s.attacker_name
         j.target_name = j.target_name or s.target_name
         if s.is_result:
             j.resolved = _earliest(j.resolved, s.stamp)
             j.result_at_hub = _earliest(j.result_at_hub, at_hub)
+            j.result_ignored = j.result_ignored or ignored
             if dest == s.from_planet and taken:
                 j.result_delivered = _earliest(j.result_delivered, taken)
         else:
             j.launched = j.launched or s.stamp
             j.attack_type = j.attack_type or s.attack_type
             j.attack_at_hub = _earliest(j.attack_at_hub, at_hub)
+            j.attack_ignored = j.attack_ignored or ignored
             if dest == s.to_planet and taken:
                 j.attack_delivered = _earliest(j.attack_delivered, taken)
 

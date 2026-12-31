@@ -166,6 +166,25 @@ function roundTrip(days: number): string {
           <td>
             <span class="badge" :class="badge(r)">{{ r.state_label }}</span>
             <div v-if="r.state_detail" class="sub">{{ r.state_detail }}</div>
+            <details v-for="p in r.game?.ignored ?? []" :key="p.filename + p.run_id" class="sub ignored">
+              <summary>
+                What <span class="font-mono">{{ p.filename }}</span> held
+                <span v-if="p.run_id">(<router-link :to="`/processing/${p.run_id}`">run #{{ p.run_id }}</router-link>)</span>
+              </summary>
+              <div>
+                Ignored as a duplicate of
+                <span v-if="p.duplicate_of" class="font-mono">{{ p.duplicate_of }}</span>
+                <span v-else>a file the game had already read</span>
+                <span v-if="p.processed_at" :title="at(p.processed_at)">, {{ ago(p.processed_at) }}</span>
+              </div>
+              <table class="ignored-records">
+                <tr v-for="(rec, n) in p.records" :key="n">
+                  <td>{{ rec.type }}</td>
+                  <td class="font-mono">{{ rec.src }}&rarr;{{ rec.dst }}</td>
+                  <td class="font-mono text-right">{{ rec.size }} bytes</td>
+                </tr>
+              </table>
+            </details>
           </td>
         </tr>
         <tr v-if="expanded.has(key(r))" class="waiting">
@@ -194,6 +213,13 @@ function roundTrip(days: number): string {
 }
 .nowrap {
   white-space: nowrap;
+}
+.ignored summary {
+  cursor: pointer;
+}
+.ignored-records td {
+  padding: 0 0.75rem 0 0;
+  border: none;
 }
 .waiting td {
   background: var(--color-bg);

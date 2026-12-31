@@ -192,6 +192,9 @@ class Record:
     data: bytes          # decompressed
     # The game's names for its types: BRE's unless the packet is FE's (fe_packet).
     names: Optional[dict] = field(default=None, repr=False, compare=False)
+    # The payload's length as stored, compressed: the `Old:` a game's transcript
+    # prints for it on the way in (game_ignored).
+    packed: int = field(default=0, compare=False)
 
     @property
     def name(self) -> str:
@@ -216,7 +219,8 @@ def parse(packet: bytes, names: Optional[dict] = None) -> List[Record]:
             raise PacketFormatError(f"record at offset {i} runs past the end")
         data = unrle(payload, min(MAX_RECORD_BODY, budget))
         budget -= len(data)
-        records.append(Record(rtype, src, dst, record_crc(payload) == crc, data, names))
+        records.append(Record(rtype, src, dst, record_crc(payload) == crc, data, names,
+                              packed=length))
         i += RECORD_HEADER_SIZE + length
     return records
 

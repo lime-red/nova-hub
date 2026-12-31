@@ -235,6 +235,7 @@ function trafficRoute(t: {
 }
 
 function trafficStageClass(t: TrafficJourney): string {
+  if (t.stage.includes('ignored')) return 'badge-danger'
   return ['result delivered', 'delivered', 'destroyed'].includes(t.stage) ? 'badge-success' : 'badge-warning'
 }
 
@@ -269,6 +270,7 @@ function stageClass(j: AttackJourney): string {
   if (j.mit === 'possible') return 'badge-warning'
   if (j.mit) return 'badge-danger'
   if (j.stage === 'relay not held') return 'badge-info'
+  if (j.stage.includes('ignored')) return 'badge-danger'
   return j.stage === 'result delivered' ? 'badge-success' : 'badge-warning'
 }
 
@@ -478,7 +480,7 @@ watch([days, leagueId, planet, onlyMit], load)
                                 <td class="font-mono">{{ h.filename }}</td>
                                 <td class="font-mono">{{ h.source_bbs }} &rarr; {{ h.dest_bbs }}</td>
                                 <td class="font-mono">{{ when(h.at_hub) }}</td>
-                                <td class="font-mono">{{ h.taken ? when(h.taken) : 'not yet' }}</td>
+                                <td class="font-mono"><span v-if="h.ignored" class="text-danger" title="The hub's own game threw this packet away as a duplicate (#402)">ignored by the hub game</span><template v-else>{{ h.taken ? when(h.taken) : 'not yet' }}</template></td>
                               </tr>
                             </tbody>
                           </table>
@@ -582,7 +584,7 @@ watch([days, leagueId, planet, onlyMit], load)
                                 <div v-for="h in e.hops" :key="h.packet_id">{{ h.filename }} ({{ h.source_bbs }}&rarr;{{ h.dest_bbs }})</div>
                               </td>
                               <td class="font-mono">{{ when(e.at_hub) }}</td>
-                              <td class="font-mono">{{ e.delivered ? when(e.delivered) : 'not yet' }}</td>
+                              <td class="font-mono"><span v-if="!e.delivered && e.stage === 'ignored by the hub game'" class="text-danger">ignored by the hub game</span><template v-else>{{ e.delivered ? when(e.delivered) : 'not yet' }}</template></td>
                               <td>
                                 <template v-if="e.kind === 'Message'">
                                   <span class="text-muted small">contents never shown</span>

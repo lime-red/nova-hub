@@ -476,6 +476,15 @@ class Packet(Base):
     has_error = Column(Boolean, default=False)
     error_message = Column(Text, nullable=True)
 
+    # The hub's own BRE or FE read this file and threw it away as a duplicate
+    # (game_ignored, #402): the run that found it, the file of that run the
+    # game read in its place (None: a file from an earlier run), and what the
+    # file held, as JSON [{type, src, dst, size}], kept here because a reused
+    # name overwrites the file in packets/processed.
+    game_ignored_run_id = Column(Integer, nullable=True)
+    game_duplicate_of = Column(String(50), nullable=True)
+    game_ignored_records = Column(Text, nullable=True)
+
     # Relationships
     league = relationship("League", back_populates="packets")
     source_client = relationship(

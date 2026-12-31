@@ -7,6 +7,7 @@ node 2 had declared them Missing In Transit, then delivered late; the game
 discarded them. The fixtures are those packets, byte for byte.
 """
 import json
+import struct
 from datetime import datetime
 from pathlib import Path
 
@@ -208,3 +209,26 @@ def test_a_value_the_map_does_not_know_is_left_out():
     raw[82] = 99          # Sabre: none of 0-2 or 200-210
     s = bp.league_settings(bp.Record(bp.GAME_START, 1, 2, True, bytes(raw)))
     assert "maintenance_costs" not in s.settings and "sabre" not in s.settings
+
+
+def test_31_december_reads_as_day_00_of_january():
+    """BRE dates 31 Dec as day 00 of the next January (#383): the Game Start's
+    start and join dates are read as 31 Dec, not dropped."""
+    raw = bytearray.fromhex(CAPTURES["defaults"]["game_start"])
+    struct.pack_into("<6H", raw, 0, 2027, 1, 0, 0, 0, 0)
+    struct.pack_into("<3H", raw, 52, 2027, 1, 0)
+    s = bp.league_settings(bp.Record(bp.GAME_START, 1, 2, True, bytes(raw)))
+    assert s.game_started_at == datetime(2026, 12, 31)
+    assert s.settings["join_date"] == "2026-12-31"
+
+
+@pytest.mark.parametrize("start, join", [((2027, 13, 0), (2027, 2, 30)),
+                                         ((1, 1, 0), (1, 1, 0))])
+def test_a_date_that_is_no_date_is_still_left_out(start, join):
+    # Day 00 of January in year 1 would be before the first date there is.
+    raw = bytearray.fromhex(CAPTURES["defaults"]["game_start"])
+    struct.pack_into("<6H", raw, 0, *start, 0, 0, 0)
+    struct.pack_into("<3H", raw, 52, *join)
+    s = bp.league_settings(bp.Record(bp.GAME_START, 1, 2, True, bytes(raw)))
+    assert s.game_started_at is None
+    assert "join_date" not in s.settings

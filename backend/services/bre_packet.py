@@ -394,11 +394,20 @@ class LeagueSettings:
     settings: dict = field(default_factory=dict)
 
 
+def _day_zero(y: int, m: int, day: int) -> tuple:
+    """BRE and FE date 31 Dec as day 00 of the next January ("01/00/2027" on
+    screen, #363/#383): day 00 of a month is the day before its first."""
+    if day == 0 and 1 <= m <= 12:
+        d = datetime.date(y, m, 1) - datetime.timedelta(days=1)
+        return d.year, d.month, d.day
+    return y, m, day
+
+
 def _date(d: bytes, o: int) -> Optional[str]:
     y, m, day = struct.unpack_from("<3H", d, o)
     try:
-        return datetime.date(y, m, day).isoformat()
-    except ValueError:
+        return datetime.date(*_day_zero(y, m, day)).isoformat()
+    except (ValueError, OverflowError):
         return None
 
 
@@ -409,8 +418,8 @@ def league_settings(record: Record) -> LeagueSettings:
         raise PacketFormatError(f"{record.name} is not a Configupdate")
     w = struct.unpack_from("<6H", d, 0)
     try:
-        started = datetime.datetime(*w)
-    except ValueError:
+        started = datetime.datetime(*_day_zero(*w[:3]), *w[3:])
+    except (ValueError, OverflowError):
         started = None
     out = {fid: struct.unpack_from("<H", d, o)[0] for o, fid in _WORDS.items()}
     out["max_players"] = d[44]

@@ -329,21 +329,49 @@ const showHubBoardInfo = ref(false)
 const showNodelistModal = ref(false)
 const showCoordKeyModal = ref(false)
 const nodelistText = ref<string | null>(null)
+// When the file shown was written, from its own response: the league's
+// nodelist.modified_at can be older than the file just fetched.
+const previewWrittenAt = ref<string | null>(null)
 const nodelistTextError = ref<string | null>(null)
 const loadingNodelistText = ref(false)
 
+// Only the newest request may change the preview: an earlier one answering
+// late (say, the open's fetch after a Regenerate's) is dropped.
+let previewRequest = 0
+
 async function loadNodelistText() {
+  const request = ++previewRequest
+  const id = leagueId.value
   loadingNodelistText.value = true
   nodelistTextError.value = null
+  previewWrittenAt.value = null
   try {
-    nodelistText.value = (await leaguesApi.nodelistText(leagueId.value)).data
+    const response = await leaguesApi.nodelistText(id)
+    if (request !== previewRequest || id !== leagueId.value) return
+    nodelistText.value = response.data
+    previewWrittenAt.value = response.headers['last-modified'] ?? null
   } catch (e: any) {
+    if (request !== previewRequest || id !== leagueId.value) return
     nodelistText.value = null
     nodelistTextError.value = apiError(e, 'Could not load the nodelist.')
   } finally {
-    loadingNodelistText.value = false
+    if (request === previewRequest) loadingNodelistText.value = false
   }
 }
+
+// The Generate address check is for BRE and FE: IB writes its roster with a
+// dash where the hub address would be.
+const needsHubAddress = computed(() =>
+  !isImmortalBarons.value && !leaguesStore.currentLeague?.hub_fidonet_address?.trim())
+
+// This view is reused across league routes: another league's modals close.
+watch(leagueId, () => {
+  previewRequest++
+  showNodelistModal.value = false
+  showCoordKeyModal.value = false
+  nodelistText.value = null
+  previewWrittenAt.value = null
+})
 
 async function openNodelist() {
   nodelistResult.value = null
@@ -628,7 +656,7 @@ async function handleDelete() {
               </p>
               <div v-if="reconError" class="alert alert-error mt-2">{{ reconError }}</div>
               <p v-else-if="reconSent" class="form-hint mt-2">{{ reconSent }}.</p>
-              <p v-if="!leaguesStore.currentLeague.hub_fidonet_address" class="form-hint mt-2">
+              <p v-if="needsHubAddress" class="form-hint mt-2">
                 Nodelist generation is blocked for this league until the hub's
                 FidoNet address is set. The previous nodelist is left untouched.
               </p>
@@ -887,7 +915,7 @@ async function handleDelete() {
           </div>
           <div class="modal-body">
             <p v-if="leaguesStore.currentLeague.nodelist" class="form-hint">
-              Written {{ new Date(leaguesStore.currentLeague.nodelist.modified_at).toLocaleString() }}.
+              Written {{ new Date(previewWrittenAt ?? leaguesStore.currentLeague.nodelist.modified_at).toLocaleString() }}.
               The hub's game sends it to every member when it changes.
             </p>
             <p v-else class="form-hint">No nodelist has been generated for this league yet.</p>
@@ -927,8 +955,8 @@ async function handleDelete() {
               v-if="authStore.isAdmin"
               type="button"
               class="btn btn-primary"
-              :disabled="generatingNodelist || !leaguesStore.currentLeague.hub_fidonet_address"
-              :title="leaguesStore.currentLeague.hub_fidonet_address ? '' : 'Set the hub\'s FidoNet address first'"
+              :disabled="generatingNodelist || loadingNodelistText || needsHubAddress"
+              :title="needsHubAddress ? 'Set the hub\'s FidoNet address first' : ''"
               @click="regenerateNodelist"
             >{{ generatingNodelist ? 'Generating…' : 'Regenerate' }}</button>
           </div>
@@ -1379,9 +1407,13 @@ async function handleDelete() {
   text-decoration: underline;
 }
 
-.modal-wide {
-  max-width: 48rem;
+/* More specific than .modal, so its 480px doesn't win; bounded by the
+   viewport and scrolling, so Close and the actions stay reachable. */
+.modal.modal-wide {
   width: 100%;
+  max-width: 48rem;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
 }
 
 .nodelist-text,

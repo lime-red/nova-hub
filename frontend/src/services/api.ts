@@ -547,8 +547,11 @@ export const leaguesApi = {
     `${api.defaults.baseURL}/leagues/${leagueId}/nodelist`,
 
   // The same file as text, for showing in the page.
+  // no-cache: opening or regenerating always revalidates the file.
   nodelistText: (leagueId: number) =>
-    api.get<string>(`/leagues/${leagueId}/nodelist`, { responseType: 'text', transformResponse: (d) => d }),
+    api.get<string>(`/leagues/${leagueId}/nodelist`, {
+      responseType: 'text', transformResponse: (d) => d, headers: { 'Cache-Control': 'no-cache' },
+    }),
 
   generateNodelist: (leagueId: number) =>
     api.post<{ filename: string, members: number, changed: boolean, warnings: string[] }>(

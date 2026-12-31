@@ -92,7 +92,7 @@ def list_clients(
     for client in clients:
         client_stats = stats_service.get_client_stats(client.id, days=1, totals=False) or {}
         issues = [f"{s.league.league_id}{s.league.game_type}: {game_status.STATES[s.state]}"
-                  for s in found[client.id] if s.state != "ok"]
+                  for s in found[client.id] if s.state not in game_status.NON_WARNING_STATES]
         client_list.append(
             ClientResponse(
                 id=client.id,

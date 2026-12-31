@@ -7,7 +7,9 @@ import pytest
 from loguru import logger
 
 from backend.services import member_watch
-from tests.test_league_status import _healthy_game, _poll, world  # noqa: F401  (fixture)
+from tests.test_league_status import (  # noqa: F401  (world is a fixture)
+    _answering, _healthy_game, _ib_packet, _poll, world,
+)
 
 
 @pytest.fixture
@@ -77,3 +79,26 @@ def test_an_inactive_league_is_not_watched(world, logs):
     w.db.commit()
     member_watch.check(w.db, _config(w), {})
     assert not any("902I" in line for line in _lines(logs, "WARNING"))
+
+
+def test_rules_pending_is_not_warned_of_and_not_recovered_from(world, logs):
+    """#367 F1: a board waiting on the hub's next packet after an update needs
+    no attention, so neither entering nor leaving it is logged."""
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _answering(w)
+    seen = member_watch.check(w.db, _config(w), {})
+    logs.clear()
+    from backend.core.clock import utcnow
+    _ib_packet(w, "L902-2-2-0.BRP", "02", "01", {
+        "FromBoard": "Alpha #1", "Version": "0.3.2", "Ruleset": "9d74df21", "Protocol": 6,
+        "TimeChecks": [{"From": "Alpha #1", "To": "Nova Hub",
+                        "Sent": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")}]})
+    seen = member_watch.check(w.db, _config(w), seen)
+    assert seen[(w.ib.id, w.alpha.id)] == ("ok", None)
+    from backend.services import game_status
+    states = {r.client.id: r.state
+              for r in game_status.for_league(w.db, w.ib, 1, w.data_dir, _config(w))}
+    assert states[w.alpha.id] == "rules_pending"
+    assert _lines(logs, "WARNING") == [] and _lines(logs, "INFO") == []

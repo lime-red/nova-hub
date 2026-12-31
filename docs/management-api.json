@@ -2382,6 +2382,17 @@
             "title": "Held",
             "type": "object"
           },
+          "hub_protocol": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hub Protocol"
+          },
           "hub_version": {
             "anyOf": [
               {
@@ -2472,6 +2483,17 @@
               }
             ],
             "title": "Notice At"
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol"
           },
           "protocol_held": {
             "default": false,

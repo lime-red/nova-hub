@@ -80,7 +80,7 @@ async function open(id: number) {
       hub_address: l.hub_address,
       test: l.test === true,
       include: true,
-      bbs_index: String(l.bbs_index),
+      bbs_index: l.bbs_index == null ? '' : String(l.bbs_index),
       ftn_address: l.ftn_address ?? '',
       taken: l.taken,
     }))

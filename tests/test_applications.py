@@ -237,6 +237,17 @@ def test_the_review_suggests_an_id_a_free_index_and_shows_who_holds_what(hub):
     assert bre["bbs_index"] not in (1, None)
 
 
+def test_a_full_league_still_opens_the_review_with_no_suggested_index(hub, monkeypatch):
+    from backend.api.management import applications as api
+    application = apply(hub).json()
+    hub.act_as(hub.admin)
+    monkeypatch.setattr(api, "MAX_BBS_INDEX", 1)  # The Eclipse holds 1 in 015B
+    r = hub.client.get(f"{APPS}/{application['id']}")
+    assert r.status_code == 200, r.text
+    bre = next(lg for lg in r.json()["leagues"] if lg["full_id"] == "015B")
+    assert bre["bbs_index"] is None
+
+
 # --- approving a join ----------------------------------------------------------
 
 def test_approval_gives_the_new_board_to_the_hubs_game(hub, tmp_path, monkeypatch):

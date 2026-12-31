@@ -96,7 +96,9 @@ class LeagueSuggestion(BaseModel):
     name: str
     hub_address: Optional[str] = None
     test: bool = False  # a test league (#291)
-    bbs_index: int  # suggested: the BBS's index elsewhere, else the lowest free one
+    # suggested: the BBS's index elsewhere, else the lowest free one; None when
+    # the league has no free index
+    bbs_index: Optional[int] = None
     ftn_address: Optional[str] = None  # suggested: an address the BBS already holds
     taken: List[TakenIndex]  # the league's active members
 

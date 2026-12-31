@@ -290,7 +290,7 @@ export interface LeagueSuggestion {
   name: string
   hub_address: string | null
   test?: boolean
-  bbs_index: number
+  bbs_index: number | null
   ftn_address: string | null
   taken: { bbs_index: number; bbs_name: string; ftn_address: string | null }[]
 }

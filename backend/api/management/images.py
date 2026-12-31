@@ -6,14 +6,12 @@ file against the image's manifest: an upload, an archive dropped into
 backend/services/game_images.py.
 """
 
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_config
@@ -39,9 +37,11 @@ from backend.services.game_images import (
     delete_image,
     image_folder,
     import_archive,
+    install_image,
     pack_image,
     read_manifest,
     waiting_archives,
+    write_manifest,
 )
 from backend.services.image_fetch import NAME, FetchError, config_problems, fetch
 from backend.services.league_games import games_config
@@ -202,8 +202,10 @@ def _image(db: Session, image_id: int) -> GameImage:
     return image
 
 
+# A plain def: hashing every file of an image is disk and CPU work, kept off
+# the event loop (the Download button runs a Check first).
 @router.post("/{image_id}/check", response_model=ImageCheck, summary="Check Image")
-async def check(
+def check(
     image_id: int,
     current_user: SysopUser = Depends(require_admin),
     db: Session = Depends(get_db),
@@ -220,6 +222,33 @@ async def check(
     return ImageCheck(dirname=image.dirname, problems=problems)
 
 
+def _download_dir():
+    """A folder for one download's archive, next to the images rather than in
+    /tmp (an image can be far larger than a tmpfs), removed once the response
+    is sent or has failed: scope="request" unwinds it after the response, on
+    every exit. The INCOMING prefix keeps it out of the waiting list."""
+    images = games_config(get_config()._raw).images
+    images.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=INCOMING, dir=images,
+                                     ignore_cleanup_errors=True) as directory:
+        yield Path(directory)
+
+
+def _downloadable(config: dict, image: GameImage, tmp: Path) -> Path:
+    """The folder to pack: the image itself, or for an IB image whose manifest
+    predates game and version (files only, as 0.12.0 wrote them) a copy with a
+    current manifest, which Upload requires. The original is checked first."""
+    folder = image_folder(config, image)
+    manifest, _ = read_manifest(folder)
+    if image.game_type == "I" and set(manifest) == {"files"}:
+        staged = tmp / "staged" / image.dirname
+        staged.parent.mkdir()
+        install_image(folder, staged)
+        write_manifest(staged, game="I", version=image.version)
+        return staged
+    return folder
+
+
 # A plain def: packing an image is disk and CPU work, kept off the event loop.
 @router.get("/{image_id}/download", response_class=FileResponse, summary="Download Image",
             responses={200: {"content": {"application/gzip": {}},
@@ -229,6 +258,7 @@ def download(
     request: Request,
     current_user: SysopUser = Depends(require_admin),
     db: Session = Depends(get_db),
+    tmp: Path = Depends(_download_dir, scope="request"),
 ):
     """
     The image as an archive, the same as make_golden.py writes and Upload takes
@@ -241,27 +271,17 @@ def download(
     """
     image = _image(db, image_id)
     config = get_config()._raw
-    images = games_config(config).images
-    images.mkdir(parents=True, exist_ok=True)
-    # Next to the images, not in /tmp: an image can be far larger than a
-    # tmpfs. The INCOMING prefix keeps it out of the waiting list.
-    tmp = Path(tempfile.mkdtemp(prefix=INCOMING, dir=images))
     try:
-        archive = pack_image(image_folder(config, image), tmp)
+        archive = pack_image(_downloadable(config, image, tmp), tmp)
         audit.record(db, "image.downloaded", actor=current_user, target=image, request=request)
         db.commit()
     except ImageError as e:
-        shutil.rmtree(tmp, ignore_errors=True)
         db.rollback()
         logger.warning(f"Download of image {image.dirname} by {current_user.username} "
                        f"refused: {e}")
         raise HTTPException(status_code=409, detail=f"{e}. Check the image to see what changed.")
-    except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise
     logger.info(f"Image {image.dirname} downloaded by {current_user.username}")
-    return FileResponse(archive, filename=archive.name, media_type="application/gzip",
-                        background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
+    return FileResponse(archive, filename=archive.name, media_type="application/gzip")
 
 
 @router.delete("/{image_id}", status_code=204, summary="Delete Image")

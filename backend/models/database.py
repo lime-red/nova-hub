@@ -435,6 +435,12 @@ class Packet(Base):
         # the league status page and member_watch, per board, by sender.
         # 3.3 s -> 0.3 s for prod's league pages (#186).
         Index("ix_packets_league_source", "league_id", "source_bbs_index"),
+        # A board's traffic by time: the client list's 24-hour counts and its
+        # last packet either way, read from the index alone (#363).
+        # ix_packets_league_source stays: it keeps a board's packets in id
+        # order, which the newest-first lookups need.
+        Index("ix_packets_league_source_uploaded", "league_id", "source_bbs_index", "uploaded_at"),
+        Index("ix_packets_league_dest_uploaded", "league_id", "dest_bbs_index", "uploaded_at"),
         # The packets a processing run picks up: none to a handful, out of every
         # packet ever. Without it each run read the whole table (#186).
         Index("ix_packets_unprocessed", "id", sqlite_where=text("processed_at IS NULL")),
@@ -860,6 +866,12 @@ class ProcessingRunFile(Base):
     """Files generated during processing runs (scores, routes, bbsinfo)"""
 
     __tablename__ = "processing_run_files"
+    __table_args__ = (
+        # A league's newest BBSINFO and ROUTEINFO, newest first by rowid
+        # (game_status._latest_listings). Without it every lookup read the
+        # league's every file, bodies and all: 1.7 s a time on prod (#363).
+        Index("ix_processing_run_files_league_type", "league_id", "file_type"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     processing_run_id = Column(Integer, ForeignKey("processing_runs.id"), nullable=False, index=True)

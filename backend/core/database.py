@@ -115,3 +115,19 @@ def refresh_planner_stats(db: Session) -> None:
     db.execute(text(f"PRAGMA analysis_limit={ANALYZE_LIMIT}"))
     db.execute(text("ANALYZE"))
     db.commit()
+
+
+def read_snapshot(db: Session) -> None:
+    """Read the rest of this session's work from one snapshot of the database.
+
+    pysqlite issues no BEGIN before a SELECT, so each query sees the database
+    as it is at that moment. A handler that reads in a worker thread, while
+    uploads and downloads commit, can then count a waiting packet and fail to
+    fetch it a moment later (#363). This opens the read transaction itself;
+    under WAL, writers carry on meanwhile. The session's rollback or commit
+    ends it. Other databases, and a session already in a transaction, are
+    left as they are.
+    """
+    conn = db.connection()
+    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN")

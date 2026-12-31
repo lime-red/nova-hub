@@ -311,3 +311,31 @@ class TestPacketLookupIndexes:
             engine.dispose()
         assert {"ix_packets_unprocessed", "ix_packets_league_filename_dest",
                 "ix_packets_league_source"} <= names
+
+
+class TestStatusLookupIndexes:
+    NAMES = {"packets": {"ix_packets_league_source_uploaded", "ix_packets_league_dest_uploaded"},
+             "processing_run_files": {"ix_processing_run_files_league_type"}}
+
+    def _names(self, db_path):
+        engine = create_engine(f"sqlite:///{db_path}")
+        try:
+            return {t: {i["name"] for i in inspect(engine).get_indexes(t)} for t in self.NAMES}
+        finally:
+            engine.dispose()
+
+    def test_down_drops_them_and_up_makes_them_once(self, migrated_db):
+        """#363. A copy made by hand before the upgrade is taken as there."""
+        cfg = _alembic_config(migrated_db)
+        assert all(self.NAMES[t] <= n for t, n in self._names(migrated_db).items())
+        command.downgrade(cfg, "b5d2e8f41c93")
+        assert not any(self.NAMES[t] & n for t, n in self._names(migrated_db).items())
+        engine = create_engine(f"sqlite:///{migrated_db}")
+        try:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("CREATE INDEX ix_processing_run_files_league_type "
+                                     "ON processing_run_files(league_id, file_type)")
+        finally:
+            engine.dispose()
+        command.upgrade(cfg, "head")
+        assert all(self.NAMES[t] <= n for t, n in self._names(migrated_db).items())

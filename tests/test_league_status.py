@@ -680,3 +680,97 @@ def test_the_clients_list_marks_a_bbs_with_a_league_needing_attention(world):
     _healthy_game(w)
     by_name = {c["bbs_name"]: c for c in w.http.get(f"{API}/clients").json()}
     assert by_name["Alpha"]["league_issues"] == ["902I: Never polled this league"]
+
+
+# ── the clients list, in one pass (#363) ─────────────────────────────────
+
+def test_for_clients_gives_each_client_what_for_client_does(world):
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _waiting(w, "555B0103.001", "03", dt.timedelta(days=3))
+    clients = [w.hub, w.alpha, w.bravo]
+    together = game_status.for_clients(w.db, clients, 1, w.data_dir)
+    assert set(together) == {c.id for c in clients}
+    for c in clients:
+        alone = game_status.for_client(w.db, c, 1, w.data_dir)
+        assert ([(s.league.id, s.state, s.state_detail, s.waiting) for s in together[c.id]]
+                == [(s.league.id, s.state, s.state_detail, s.waiting) for s in alone])
+    assert game_status.for_clients(w.db, [], 1, w.data_dir) == {}
+
+
+def test_a_listing_whose_body_was_purged_falls_back_to_the_one_before(world):
+    """Retention empties old file bodies; the newest with a body is the one read."""
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _listings(w, "kept")
+    w.db.query(ProcessingRunFile).filter(ProcessingRunFile.file_data == "kept").update(
+        {ProcessingRunFile.file_data: None})
+    w.db.commit()
+    assert _status(w).state == "ok" and _status(w).game.heard
+
+
+def test_the_clients_list_counts_a_day_and_finds_the_last_packet_either_way(world):
+    w = world
+    now = utcnow()
+
+    def packet(name, league, src, dest, age):
+        w.db.add(Packet(filename=name, league_id=league.id, source_bbs_index=src,
+                        dest_bbs_index=dest, sequence_number=1, file_size=1,
+                        uploaded_at=now - age))
+
+    packet("555B0201.001", w.bre, "02", "01", dt.timedelta(hours=2))      # sent, today
+    packet("555B0201.002", w.bre, "02", "01", dt.timedelta(days=3))       # sent, before
+    packet("555B0102.001", w.bre, "01", "02", dt.timedelta(hours=30))     # received, before
+    packet("902I0102.001", w.ib, "01", "02", dt.timedelta(minutes=5))     # received, newest
+    packet("555B0301.001", w.bre, "03", "01", dt.timedelta(minutes=1))    # Bravo's, not Alpha's
+    w.db.commit()
+    by_name = {c["bbs_name"]: c for c in w.http.get(f"{API}/clients").json()}
+    alpha = by_name["Alpha"]
+    assert alpha["packets_sent_24h"] == 1 and alpha["packets_received_24h"] == 1
+    from backend.services.stats_service import StatsService
+    stats = StatsService(w.db)
+    assert alpha["last_seen"] == stats.format_timestamp(now - dt.timedelta(minutes=5))
+    full = stats.get_client_stats(w.alpha.id)
+    assert full["total_sent"] == 2 and full["total_received"] == 2
+    brief = stats.get_client_stats(w.alpha.id, totals=False)
+    assert brief["total_sent"] is None and brief["total_received"] is None
+    assert {k: brief[k] for k in ("sent_24h", "received_24h", "last_seen")} == \
+        {k: full[k] for k in ("sent_24h", "received_24h", "last_seen")}
+    assert by_name["Nova Hub"]["last_seen"] == stats.format_timestamp(now - dt.timedelta(minutes=1))
+
+
+def test_a_queue_longer_than_the_list_is_counted_whole(world):
+    w = world
+    for n in range(game_status.WAITING_LISTED + 3):
+        _waiting(w, f"555B0102.{n:03d}", "02", dt.timedelta(minutes=60 - n))
+    s = _status(w)
+    assert s.waiting == game_status.WAITING_LISTED + 3
+    assert len(s.waiting_packets) == game_status.WAITING_LISTED
+    assert s.waiting_packets[0].filename == "555B0102.000"
+    assert s.oldest_waiting_at == s.waiting_packets[0].processed_at
+
+
+def test_the_clients_list_reads_one_snapshot(tmp_path):
+    """A commit landing while the list is read is not half seen (#363 F1)."""
+    from backend.core.database import read_snapshot
+    engine = create_engine(f"sqlite:///{tmp_path / 'snap.db'}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    reader, writer = Session(), Session()
+    try:
+        read_snapshot(reader)
+        read_snapshot(reader)                       # a second call is harmless
+        assert reader.query(Client).count() == 0
+        writer.add(Client(client_id="late", client_secret="x", bbs_name="Late"))
+        writer.commit()
+        assert reader.query(Client).count() == 0, "the reader still sees its snapshot"
+        reader.rollback()
+        assert reader.query(Client).count() == 1, "and the next one sees the commit"
+    finally:
+        reader.close()
+        writer.close()
+        engine.dispose()

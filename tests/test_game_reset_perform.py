@@ -81,6 +81,9 @@ class FakeEditor:
             return "Enabled" if v else "Disabled"
         if f.kind == DATE:
             d = date.fromisoformat(v)
+            if (d.month, d.day) == (12, 31):
+                # As both games show it (#363, #383): day 00 of the next January.
+                return f"01/00/{d.year + 1:04d}  00:00:00"
             return f"{d:%m/%d/%Y}  00:00:00"
         if f.id == "sabre":
             return {"N": "None/Disabled", "U": "User Select/Original Setting",
@@ -284,6 +287,13 @@ def test_an_fe_date_is_asked_month_first():
     assert [p.split()[3].rstrip(":") for p in parts] == ["Month", "Day", "Year"]
 
 
+def test_a_bre_start_on_31_december_reads_back_as_day_00():
+    """#383: BRE shows 31 Dec 2026 as 01/00/2027 after the edit."""
+    d, ed, log = drive("B", {"start_date": "2026-12-31"})
+    d.run()
+    assert ed.v["start_date"] == "2026-12-31"
+
+
 def test_a_blank_start_date_is_left_to_the_reset():
     d, ed, log = drive("B", {"turns_per_day": 9})
     d.run()
@@ -319,6 +329,13 @@ def test_shown_matches_the_editor_wording():
     assert editor.shown(f["sabre"], {**s, "sabre": "C", "sabre_dial": 0}) == "Constant Setting Of 0"
     assert editor.shown(f["buy_military"], {**s, "buy_military": "L"}) == "Limited"
     assert editor.matches(f["join_date"], s, "01/01/2999  00:00:00")
+    eve = {**s, "start_date": "2026-12-31"}
+    assert editor.matches(f["start_date"], eve, "01/00/2027  00:00:00")
+    assert editor.matches(f["start_date"], eve, "12/31/2026  23:11:10")
+    assert not editor.matches(f["start_date"], {**s, "start_date": "2027-01-01"},
+                              "01/00/2027  00:00:00")
+    for junk in ("", "13/00/2027", "02/30/2027", "2026-12-31", "Disabled"):
+        assert not editor.matches(f["start_date"], eve, junk)
 
 
 from tests.conftest import install_game  # noqa: E402

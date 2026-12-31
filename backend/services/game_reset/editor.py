@@ -36,7 +36,7 @@ stream: a prompt seen once would match there forever.
 """
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable, Optional
 
 from backend.services.game_reset.fields import CHOICE, DATE, NUMBER, TOGGLE, fields_for
@@ -103,12 +103,31 @@ def shown(field, settings: dict) -> str:
     return _SHOWN.get((field.id, v)) or dict(field.choices)[v]
 
 
+_SHOWN_DATE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
+
+
+def _shown_date(text: str) -> Optional[date]:
+    """A date as the editor shows it, "MM/DD/YYYY". 31 Dec shows as day 00 of
+    the next January, "01/00/2027" (#383): day 00 is the day before the 1st."""
+    m = _SHOWN_DATE.match(text)
+    if not m:
+        return None
+    month, day, year = (int(g) for g in m.groups())
+    try:
+        if day == 0:
+            return date(year, month, 1) - timedelta(days=1)
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
 def matches(field, settings: dict, value: Optional[str]) -> bool:
     if value is None:
         return False
     if field.kind == DATE:
         # The page shows the time as well: "10/14/2026  08:26:04".
-        return value.split()[:1] == [shown(field, settings)]
+        first = value.split()[:1]
+        return bool(first) and _shown_date(first[0]) == date.fromisoformat(settings[field.id])
     return value == shown(field, settings)
 
 

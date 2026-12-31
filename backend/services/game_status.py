@@ -88,10 +88,23 @@ class BoardLine:
     version: Optional[str] = None
 
 
+_DAY_ZERO = re.compile(r"^(\d{2})/00/(\d{4}) ")
+
+
 def _local_to_utc(text: str) -> Optional[dt.datetime]:
-    """The game writes hub-local time; the database is naive UTC."""
+    """The game writes hub-local time; the database is naive UTC.
+
+    On 31 Dec 2026 BRE and FE both wrote "01/00/2027" (#363): day 00 of a
+    month, the day before its first. Read it as that, or every board's recon
+    goes unread and the whole league shows as unheard for the day.
+    """
+    m = _DAY_ZERO.match(text)
     try:
-        local = dt.datetime.strptime(text, "%m/%d/%Y %H:%M:%S")
+        if m:
+            local = dt.datetime.strptime(f"{m.group(1)}/01/{m.group(2)} {text[m.end():]}",
+                                         "%m/%d/%Y %H:%M:%S") - dt.timedelta(days=1)
+        else:
+            local = dt.datetime.strptime(text, "%m/%d/%Y %H:%M:%S")
     except ValueError:
         return None
     return local.astimezone(dt.timezone.utc).replace(tzinfo=None)

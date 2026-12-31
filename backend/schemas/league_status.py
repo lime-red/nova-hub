@@ -36,6 +36,8 @@ class GameViewInfo(BaseModel):
     # Immortal Barons only: from the board's packets and the hub's own game.
     ruleset: Optional[str] = None  # the rules fingerprint the board says it plays by
     league_ruleset: Optional[str] = None  # the fingerprint of the rules the hub's game sends
+    protocol: Optional[int] = None  # the protocol the board stated with its ruleset
+    hub_protocol: Optional[int] = None  # the protocol the hub's game stated with the league's
     min_version: Optional[str] = None  # the league's MinBoardVersion
     notice: Optional[str] = None  # the hub game's last bounce to the board, verbatim
     notice_at: Optional[datetime] = None
@@ -98,7 +100,8 @@ class LeagueStatusRow(BaseModel):
                 routing_missing=g.routing_missing, line=g.line,
                 bypasses=g.bypasses, direct_packets=g.direct_packets,
                 direct_newest=g.direct_newest,
-                ruleset=g.ruleset, league_ruleset=g.league_ruleset, min_version=g.min_version,
+                ruleset=g.ruleset, league_ruleset=g.league_ruleset,
+                protocol=g.protocol, hub_protocol=g.hub_protocol, min_version=g.min_version,
                 notice=g.notice, notice_at=_utc(g.notice_at), last_accepted=_utc(g.last_accepted),
                 held=g.held, protocol_held=g.protocol_held, round_trip_days=g.round_trip_days,
                 round_trip_seen=_utc(g.round_trip_seen),

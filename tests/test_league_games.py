@@ -380,6 +380,19 @@ def test_an_admin_sees_the_leagues_game_and_can_run_preflight(api):
     assert client.get(f"{LEAGUES}/{lg.id}").json()["game"]["preflight_ok"] is True
 
 
+def test_preflight_of_a_failed_setup_is_refused_not_a_crash(api):
+    from backend.core.config import get_config
+    client, db = api
+    config = get_config()._raw
+    lg = League(league_id="952", game_type="B", name="952B", is_active=False)
+    db.add(lg)
+    db.commit()
+    install_game(db, config, lg, Path(config["games"]["drive_c"]), state="failed")
+    r = client.post(f"{LEAGUES}/{lg.id}/preflight")
+    assert r.status_code == 409, r.text
+    assert "setup failed" in r.json()["detail"]
+
+
 def test_a_member_does_not_see_the_hubs_game(api):
     from backend.core.config import get_config
     client, db = api

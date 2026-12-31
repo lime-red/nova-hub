@@ -544,13 +544,14 @@ def _ib_status(w, config):
                 if r.league.id == w.ib.id)
 
 
-def _answering(w, version="0.2.6", ruleset="9d74df21"):
+def _answering(w, version="0.2.6", ruleset="9d74df21", protocol=None):
     _poll(w, w.ib.id)
     _ib_packet(w, "L902-1-1-0.BRP", "01", "00",
                {"FromBoard": "Nova Hub", "Version": "0.2.7", "Ruleset": "9d74df21",
                 "Protocol": 5})
     _ib_packet(w, "L902-2-1-0.BRP", "02", "01", {
         "FromBoard": "Alpha #1", "Version": version, "Ruleset": ruleset,
+        **({"Protocol": protocol} if protocol is not None else {}),
         "TimeChecks": [{"From": "Alpha #1", "To": "Nova Hub",
                         "Sent": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")}]})
 
@@ -587,9 +588,117 @@ def test_ib_other_rules_when_its_ruleset_is_not_the_leagues(world):
     s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "11111111"},
                                     "TravelTimes": {"Alpha #1": 0.5},
                                     "TravelSeen": {"Alpha #1": "2026-11-01T04:54:02Z"}}))
-    assert (s.state, s.state_detail) == ("other_rules", "plays 11111111, league 9d74df21")
+    assert (s.state, s.state_detail) == (
+        "other_rules", "board's ruleset 11111111, league's 9d74df21. Normal for a short time "
+                       "after a game update or a rules change")
     assert s.game.round_trip_days == 0.5
     assert s.game.round_trip_seen == dt.datetime(2026, 11, 1, 4, 54, 2)
+
+
+def test_ib_rulesets_on_different_protocols_are_not_compared(world):
+    """#344: right after a game update the board's fingerprint and the hub's
+    differ with identical settings. Neutral, not a warning."""
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "00316abf"}}))
+    assert s.state == "rules_pending"
+    assert s.state_detail == ("board states protocol 6, the hub's last packet protocol 5; "
+                              "the rulesets are compared once both state the same one")
+    assert (s.game.protocol, s.game.hub_protocol) == (6, 5)
+    assert game_status.STATES["rules_pending"] == "Updated; waiting for the hub's next packet"
+
+
+def test_ib_rulesets_on_the_same_protocol_still_differ(world):
+    w = world
+    _answering(w, ruleset="00316abf", protocol=5)
+    s = _ib_status(w, _hub_game(w, {"BoardRuleset": {"Alpha #1": "00316abf"}}))
+    assert s.state == "other_rules" and s.state_detail.startswith("board's ruleset 00316abf")
+
+
+def test_ib_a_hub_game_record_newer_than_the_packets_has_no_known_protocol(world):
+    """The hub game's BoardRuleset replaces the packet's; its protocol is unknown,
+    so the rulesets are compared as before."""
+    import os
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    config = _hub_game(w, {"BoardRuleset": {"Alpha #1": "22222222"}})
+    # Saved after the upload, explicitly: a file's mtime can read a hair
+    # behind utcnow() on a coarse filesystem clock (CI, #367).
+    later = (dt.datetime.now() + dt.timedelta(minutes=5)).timestamp()
+    os.utime(w.data_dir / "drive_c" / "leagues" / "I902" / "world.json", (later, later))
+    s = _ib_status(w, config)
+    assert s.game.ruleset == "22222222" and s.game.protocol is None
+    assert s.state == "other_rules"
+
+
+def test_ib_equal_fingerprints_on_different_protocols_are_not_compared_either(world):
+    """#367 F5: equality across protocols means no more than a difference."""
+    w = world
+    _answering(w, protocol=6)                       # both 9d74df21; hub 5, board 6
+    s = _ib_status(w, {"server": {"data_dir": str(w.data_dir)}})
+    assert s.state == "rules_pending"
+
+
+def test_ib_the_world_fingerprint_has_no_protocol(world):
+    """#367 F2: with no hub packet stating a ruleset, the world's LeagueRuleset
+    is compared as before, whatever protocol the board states."""
+    w = world
+    _poll(w, w.ib.id)
+    _ib_packet(w, "L902-1-1-0.BRP", "01", "00", {"FromBoard": "Nova Hub", "Version": "0.3.2"})
+    _ib_packet(w, "L902-2-1-0.BRP", "02", "01", {
+        "FromBoard": "Alpha #1", "Version": "0.3.2", "Ruleset": "11111111", "Protocol": 7,
+        "TimeChecks": [{"From": "Alpha #1", "To": "Nova Hub",
+                        "Sent": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")}]})
+    s = _ib_status(w, _hub_game(w, {"LeagueRuleset": "9d74df21"}))
+    assert s.game.league_ruleset == "9d74df21" and s.game.hub_protocol is None
+    assert s.state == "other_rules"
+
+
+def test_ib_a_world_record_older_than_the_upload_keeps_the_uploads_ruleset(world):
+    """#367 F3: a packet the hub's game hasn't processed yet is newer than the
+    world's BoardRuleset."""
+    import os
+    w = world
+    config = _hub_game(w, {"BoardRuleset": {"Alpha #1": "22222222"}})
+    past = (dt.datetime.now() - dt.timedelta(hours=1)).timestamp()
+    os.utime(w.data_dir / "drive_c" / "leagues" / "I902" / "world.json", (past, past))
+    _answering(w, ruleset="00316abf", protocol=6)
+    s = _ib_status(w, config)
+    assert (s.game.ruleset, s.game.protocol) == ("00316abf", 6)
+    assert s.state == "rules_pending"
+
+
+def test_ib_the_ruleset_is_found_past_the_newest_timecheck(world):
+    """#367 F4: the newest packet answers a TimeCheck without a ruleset; the
+    one before states it."""
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    _ib_packet(w, "L902-2-2-0.BRP", "02", "01", {
+        "FromBoard": "Alpha #1", "Version": "0.3.2",
+        "TimeChecks": [{"From": "Alpha #1", "To": "Nova Hub",
+                        "Sent": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")}]})
+    s = _ib_status(w, {"server": {"data_dir": str(w.data_dir)}})
+    assert s.game.heard and (s.game.ruleset, s.game.protocol) == ("00316abf", 6)
+    assert s.state == "rules_pending"
+
+
+def test_ib_the_hubs_ruleset_is_found_past_a_packet_without_one(world):
+    w = world
+    _answering(w, ruleset="00316abf", protocol=6)
+    _ib_packet(w, "L902-1-2-0.BRP", "01", "00", {"FromBoard": "Nova Hub", "Version": "0.2.7"})
+    s = _ib_status(w, {"server": {"data_dir": str(w.data_dir)}})
+    assert (s.game.league_ruleset, s.game.hub_protocol, s.game.hub_version) == ("9d74df21", 5, "0.2.7")
+
+
+def test_rules_pending_is_not_an_issue_on_the_clients_list(world):
+    """#367 F1."""
+    w = world
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _answering(w, protocol=6)
+    assert _ib_status(w, {"server": {"data_dir": str(w.data_dir)}}).state == "rules_pending"
+    by_name = {c["bbs_name"]: c for c in w.http.get(f"{API}/clients").json()}
+    assert by_name["Alpha"]["league_issues"] == []
 
 
 def test_ib_with_no_hub_game_configured_reads_the_packets_alone(world):

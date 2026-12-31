@@ -141,7 +141,7 @@ export interface GameView {
 
 export type LeagueState =
   | 'not_polling' | 'offline' | 'stopped_polling' | 'backlog'
-  | 'held' | 'below_min' | 'game_silent' | 'routes_around_hub' | 'other_rules' | 'out_of_date'
+  | 'held' | 'below_min' | 'game_silent' | 'routes_around_hub' | 'rules_pending' | 'other_rules' | 'out_of_date'
   | 'ok' | 'not_member'
 
 // One BBS in one league. `restricted`: a sysop's view of a BBS they do not

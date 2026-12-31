@@ -45,6 +45,7 @@ function index(r: LeagueStatusRow): string {
 const STATE_BADGE: Record<string, string> = {
   ok: 'badge-success',
   out_of_date: 'badge-info',
+  rules_pending: 'badge-info',
   other_rules: 'badge-warning',
   game_silent: 'badge-warning',
   routes_around_hub: 'badge-warning',

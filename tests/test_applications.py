@@ -65,7 +65,8 @@ def hub():
     address = FtnAddress(client_id=eclipse.id, address="135:135/20")
     db.add(address)
     db.flush()
-    db.add(LeagueMembership(client_id=eclipse.id, league_id=bre.id, bbs_index=1,
+    # 2: 1 is the hub's own index ([hub] bbs_index "01" in the test config).
+    db.add(LeagueMembership(client_id=eclipse.id, league_id=bre.id, bbs_index=2,
                             ftn_address_id=address.id, is_active=True))
     db.commit()
 
@@ -232,16 +233,16 @@ def test_the_review_suggests_an_id_a_free_index_and_shows_who_holds_what(hub):
     assert review["client_id_suggestion"] == "jersey_jam"
     bre = next(lg for lg in review["leagues"] if lg["full_id"] == "015B")
     assert bre["hub_address"] == "135:135/1"
-    assert bre["taken"] == [{"bbs_index": 1, "bbs_name": "The Eclipse",
+    assert bre["taken"] == [{"bbs_index": 2, "bbs_name": "The Eclipse",
                              "ftn_address": "135:135/20"}]
-    assert bre["bbs_index"] not in (1, None)
+    assert bre["bbs_index"] == 3  # 1 is the hub's, 2 The Eclipse's
 
 
 def test_a_full_league_still_opens_the_review_with_no_suggested_index(hub, monkeypatch):
     from backend.api.management import applications as api
     application = apply(hub).json()
     hub.act_as(hub.admin)
-    monkeypatch.setattr(api, "MAX_BBS_INDEX", 1)  # The Eclipse holds 1 in 015B
+    monkeypatch.setattr(api, "MAX_BBS_INDEX", 2)  # 1 is the hub's, 2 The Eclipse's
     r = hub.client.get(f"{APPS}/{application['id']}")
     assert r.status_code == 200, r.text
     bre = next(lg for lg in r.json()["leagues"] if lg["full_id"] == "015B")
@@ -270,7 +271,7 @@ def test_approval_gives_the_new_board_to_the_hubs_game(hub, tmp_path, monkeypatc
 
     assert sorted(p.name for p in game.iterdir() if p.is_file()) == ["BrNodes.Dat"]
     nodes = (game / "BrNodes.Dat").read_bytes()
-    assert nodes.startswith(b"1 HOST 5\r\n")  # Eclipse is at the hub's index here
+    assert nodes.startswith(b"1 HOST 2 5\r\n")  # both boards are in the nodelist
     assert (tmp_path / "data" / "nodelists" / "bre" / "015" / "BRNODES.015").read_bytes() == nodes
     # 013F has no hub address, so nothing was generated for it to install.
     assert not any("no game" in p for p in response.json()["nodelist_problems"])
@@ -305,12 +306,38 @@ def test_approving_a_join_creates_the_bbs_owned_by_the_applicant(hub, tmp_path, 
                            "application.approved", "claim_link.issued"]
 
 
+def test_the_hubs_own_index_is_never_granted(hub):
+    application = apply(hub).json()
+    response = approve_join(hub, application["id"], grants=[
+        {"league_id": hub.fe.id, "bbs_index": 1, "ftn_address": "135:135/50"}])
+    assert response.status_code == 409
+    assert "hub's own index" in response.json()["detail"]
+    hub.db.expire_all()
+    assert hub.db.query(Client).count() == 1
+
+
+def test_a_returning_board_is_not_offered_the_hubs_index(hub):
+    # A membership on the hub's index from before this was refused.
+    hub.db.add(LeagueMembership(client_id=hub.eclipse.id, league_id=hub.closed.id,
+                                bbs_index=1, is_active=True))
+    hub.db.query(LeagueMembership).filter_by(league_id=hub.bre.id).update({"is_active": False})
+    hub.db.commit()
+    _own_eclipse(hub)
+    hub.act_as(hub.alice)
+    request = hub.client.post(APPS, json={"kind": "leagues", "client_id": hub.eclipse.id,
+                                          "league_ids": [hub.fe.id]})
+    assert request.status_code == 200, request.text
+    hub.act_as(hub.admin)
+    fe = hub.client.get(f"{APPS}/{request.json()['id']}").json()["leagues"][0]
+    assert fe["bbs_index"] == 2
+
+
 def test_an_approval_that_cannot_be_granted_changes_nothing(hub):
     application = apply(hub).json()
     # The second grant takes The Eclipse's index; the first was fine.
     response = approve_join(hub, application["id"], grants=[
         {"league_id": hub.fe.id, "bbs_index": 5, "ftn_address": "135:135/50"},
-        {"league_id": hub.bre.id, "bbs_index": 1, "ftn_address": "135:135/50"},
+        {"league_id": hub.bre.id, "bbs_index": 2, "ftn_address": "135:135/50"},
     ])
     assert response.status_code == 409
     assert "The Eclipse" in response.json()["detail"]
@@ -453,10 +480,10 @@ def test_an_owner_asks_for_more_leagues_and_keeps_their_index(hub):
     assert review["client_id_suggestion"] is None
     assert review["client_addresses"] == ["135:135/20"]
     fe = review["leagues"][0]
-    assert (fe["bbs_index"], fe["ftn_address"]) == (1, "135:135/20")
+    assert (fe["bbs_index"], fe["ftn_address"]) == (2, "135:135/20")
 
     approved = hub.client.post(f"{APPS}/{application_id}/approve", json={"grants": [
-        {"league_id": hub.fe.id, "bbs_index": 1, "ftn_address": "135:135/20"}]}).json()
+        {"league_id": hub.fe.id, "bbs_index": 2, "ftn_address": "135:135/20"}]}).json()
     assert approved["claim_url"] is None  # same BBS, same credentials
     hub.db.expire_all()
     assert sorted(m.league.full_id for m in hub.eclipse.league_memberships) == ["013F", "015B"]

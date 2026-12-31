@@ -420,7 +420,10 @@ store is under `novahub-t`'s home, which is private, and a venv built on it
 would be out of the node users' reach. So `--setup` puts the interpreter in
 **`/srv/novatest/python`** (`NOVATEST_PYTHON_STORE=` overrides it), opens the
 store and the venv to every user, and checks that each folder above the
-interpreter can be passed through. Root makes the store once:
+interpreter can be passed through. When the venv is on another Python than the
+pin, `--setup` empties it and makes it afresh in place: uv's own rebuild deletes
+the folder, which needs write access to root's `/srv/novatest`, and on
+2026-12-31 it emptied the venv before failing. Root makes the store once:
 
 ```sh
 sudo install -d -o novahub-t -g novahub-t -m 755 /srv/novatest/python
@@ -430,7 +433,6 @@ sudo install -d -o novahub-t -g novahub-t -m 755 /srv/novatest/python
 
 ```sh
 sudo install -d -o novahub-t -g novahub-t -m 755 /srv/novatest/python /srv/novatest/venv
-sudo -u novahub-t python3 -m venv /srv/novatest/venv   # a placeholder: --setup rebuilds it on the pin
 sudo -u novahub-t /srv/novatest/nova-hub/tests/live/run.sh --setup --collect-only -q
 sudo -u node02 /srv/novatest/venv/bin/python -V
 ```

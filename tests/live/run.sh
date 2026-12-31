@@ -55,11 +55,6 @@ REPO="$(cd "$LIVE_DIR/../.." && pwd)"
 PYTHON="${NOVATEST_PYTHON:-/srv/novatest/venv/bin/python}"
 UV="${UV:-$(command -v uv || echo /usr/local/bin/uv)}"
 
-if [[ ! -x "$PYTHON" ]]; then
-    echo "no rig interpreter at $PYTHON (set NOVATEST_PYTHON)" >&2
-    exit 1
-fi
-
 build=0
 setup=0
 collect=0
@@ -85,6 +80,12 @@ while (( $# )); do
     esac
     shift
 done
+
+# --setup (re)makes the interpreter, so only a run without it needs one there.
+if [[ ! -x "$PYTHON" ]] && ! (( setup )); then
+    echo "no rig interpreter at $PYTHON (set NOVATEST_PYTHON, or run with --setup)" >&2
+    exit 1
+fi
 
 # The kinds of IB build the run plays (rig/parts.py, which has the same table).
 case "$part" in
@@ -168,6 +169,22 @@ if (( setup )); then
         exit 1
     fi
     venv="$(dirname "$(dirname "$PYTHON")")"
+    # On another Python, uv rebuilds a venv by deleting its folder, which takes
+    # write access to the parent: /srv/novatest is root's, so the delete fails
+    # after emptying it (2026-12-31). Remake it in place instead.
+    want=$(tr -d '[:space:]' < "$REPO/.python-version" 2>/dev/null || true)
+    have=$("$PYTHON" -c 'import platform; print(platform.python_version())' 2>/dev/null || true)
+    if [[ -n "$want" && "$have" != "$want" && "$have" != "$want".* ]]; then
+        # Only ever a venv, or the empty folder a failed rebuild left.
+        if [[ ! -f "$venv/pyvenv.cfg" && -n "$(ls -A "$venv" 2>/dev/null)" ]]; then
+            echo "not remaking $venv on Python $want: it is not a venv (no pyvenv.cfg)" >&2
+            exit 1
+        fi
+        echo "remaking $venv on Python $want (it has ${have:-no working Python})" >&2
+        mkdir -p "$venv"
+        find "$venv" -mindepth 1 -delete
+        UV_PYTHON_INSTALL_DIR="$store" "$UV" venv --allow-existing --python "$want" "$venv"
+    fi
     UV_PYTHON_INSTALL_DIR="$store" UV_PROJECT_ENVIRONMENT="$venv" \
         "$UV" sync --project "$REPO" --frozen --group dev --group rig
     # A venv built afresh takes the umask's modes: every node user runs it.

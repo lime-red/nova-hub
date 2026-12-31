@@ -27,8 +27,11 @@ SINCE="10 min ago"
 UNIT=nova-hub
 LINES=20
 SCOPE=
-# The words an error line holds: loguru's "| ERROR |" and "| CRITICAL |",
-# uvicorn's "ERROR:", and a Python traceback.
+# An error line is an entry journald holds at priority err or worse, which the
+# hub and uvicorn mark since #323, or one holding these words: loguru's
+# "| ERROR |" and "| CRITICAL |", uvicorn's "ERROR:", and a Python traceback.
+# The words stay for what no logger writes, such as the interpreter's own
+# traceback when the app fails to import, and for a hub from before #323.
 PATTERN='ERROR|Traceback|CRITICAL'
 
 usage() {
@@ -51,11 +54,17 @@ while [ $# -gt 0 ]; do
 done
 
 log=$(mktemp) || exit 2
-err=$(mktemp) || { rm -f "$log"; exit 2; }
-trap 'rm -f "$log" "$err"' EXIT
+found=$(mktemp) || { rm -f "$log"; exit 2; }
+err=$(mktemp) || { rm -f "$log" "$found"; exit 2; }
+trap 'rm -f "$log" "$found" "$err"' EXIT
 where="$UNIT${SCOPE:+ (user unit)} since $SINCE"
+command -v python3 > /dev/null || { echo "check-logs.sh needs python3 to read the journal" >&2; exit 2; }
+
+# One read, each entry's priority with its message (#391 F1): two reads could
+# disagree on what --since meant, or miss an entry written between them.
 # ${SCOPE:+"$SCOPE"}: no empty word when it is unset.
-if ! journalctl ${SCOPE:+"$SCOPE"} -u "$UNIT" --since "$SINCE" --no-pager > "$log" 2> "$err"; then
+if ! journalctl ${SCOPE:+"$SCOPE"} -u "$UNIT" --since "$SINCE" -o json --all \
+    --output-fields=PRIORITY,MESSAGE --no-pager > "$log" 2> "$err"; then
   cat "$err" >&2
   echo "could not read the journal of $where (is this user in systemd-journal?)" >&2
   exit 2
@@ -67,11 +76,37 @@ if [ -s "$err" ]; then
   exit 2
 fi
 
-count=$(grep -cE "$PATTERN" "$log")
+# The error entries, in order, as "time message". The pattern goes by the
+# environment, never a command line (see the top of this file).
+PATTERN="$PATTERN" python3 -I - "$log" > "$found" << 'PY' || { echo "could not parse the journal of $where" >&2; exit 2; }
+import json, os, re, sys
+from datetime import datetime, timezone
+pattern = re.compile(os.environ["PATTERN"])
+with open(sys.argv[1], encoding="utf-8", errors="replace") as entries:
+    for line in entries:
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        message = entry.get("MESSAGE", "")
+        if isinstance(message, list):   # journald's form for one with control bytes
+            message = bytes(message).decode("utf-8", "replace")
+        elif message is None:
+            message = ""
+        try:
+            priority = int(entry.get("PRIORITY", 6))
+        except (TypeError, ValueError):
+            priority = 6
+        if priority <= 3 or pattern.search(message):
+            stamp = datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"]) / 1e6,
+                                           timezone.utc).astimezone()
+            print(stamp.strftime("%Y-%m-%d %H:%M:%S"), message)
+PY
+read_count=$(grep -c . "$log" || true)
+count=$(wc -l < "$found" | tr -d ' ')
 if [ "$count" -eq 0 ]; then
-  echo "no error lines in $where ($(wc -l < "$log") lines read)"
+  echo "no error lines in $where ($read_count lines read)"
   exit 0
 fi
 echo "$count error line(s) in $where; the last $LINES:"
-grep -E "$PATTERN" "$log" | tail -n "$LINES"
+tail -n "$LINES" "$found"
 exit 1

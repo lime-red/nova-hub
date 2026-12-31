@@ -19,19 +19,33 @@ def _run(*args, env=None):
                           text=True, timeout=30, env=env)
 
 
+FAKE_JOURNALCTL = """#!{python}
+# Records its arguments; prints $FAKE_LOG's lines as journalctl -o json
+# would, at priority 6, or 3 for a line also in $FAKE_ERR_LOG. Fails when
+# $FAKE_FAIL is set, warns on stderr (exit 0) when $FAKE_WARN is.
+import json, os, sys
+open({args!r}, "w").write("".join(a + "\\n" for a in sys.argv[1:]))
+if os.environ.get("FAKE_FAIL"):
+    print("no access", file=sys.stderr)
+    sys.exit(1)
+if os.environ.get("FAKE_WARN"):
+    print("Hint: You are currently not seeing messages from other users and the system.",
+          file=sys.stderr)
+unescape = lambda v: v.encode().decode("unicode_escape")
+errors = set(unescape(os.environ.get("FAKE_ERR_LOG", "")).splitlines())
+for n, line in enumerate(unescape(os.environ.get("FAKE_LOG", "")).splitlines()):
+    print(json.dumps({{"__REALTIME_TIMESTAMP": str(1798700000000000 + n), "PRIORITY":
+                      "3" if line in errors else "6", "MESSAGE": line}}))
+"""
+
+
 @pytest.fixture
 def journal(tmp_path):
-    """A journalctl on PATH that records its arguments and prints $FAKE_LOG;
-    it fails when $FAKE_FAIL is set, and warns on stderr (exit 0) when
-    $FAKE_WARN is."""
+    """A journalctl on PATH (FAKE_JOURNALCTL) that records its arguments."""
+    import sys
     args = tmp_path / "args"
     fake = tmp_path / "journalctl"
-    fake.write_text("#!/bin/sh\n"
-                    f'printf "%s\\n" "$@" > {args}\n'
-                    '[ -z "${FAKE_FAIL:-}" ] || { echo "no access" >&2; exit 1; }\n'
-                    '[ -z "${FAKE_WARN:-}" ] || echo "Hint: You are currently not seeing '
-                    'messages from other users and the system." >&2\n'
-                    'printf "%b" "${FAKE_LOG:-}"\n')
+    fake.write_text(FAKE_JOURNALCTL.format(python=sys.executable, args=str(args)))
     fake.chmod(0o755)
 
     def run(*argv, **env):
@@ -83,7 +97,7 @@ def test_user_reads_the_user_units_journal(journal):
     """F3 on PR #319: deploy.sh --here restarts a user unit."""
     result, args = journal("--user", "--since", "now", FAKE_LOG="ok\\n")
     assert result.returncode == 0, result.stderr
-    assert args == ["--user", "-u", "nova-hub", "--since", "now", "--no-pager"]
+    assert args == ["--user", "-u", "nova-hub", "--since", "now", "-o", "json", "--all", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
     assert "(user unit)" in result.stdout
 
 
@@ -101,7 +115,7 @@ def test_over_ssh_the_script_runs_remotely_from_stdin(journal):
 def test_on_the_host_it_reads_the_units_journal_since_the_time(journal):
     result, args = journal("--since", "02:29:45", FAKE_LOG="ok\\n")
     assert result.returncode == 0, result.stderr
-    assert args == ["-u", "nova-hub", "--since", "02:29:45", "--no-pager"]
+    assert args == ["-u", "nova-hub", "--since", "02:29:45", "-o", "json", "--all", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
     assert "nova-hub since 02:29:45" in result.stdout
 
 
@@ -133,3 +147,47 @@ def test_the_documented_check_puts_no_pattern_on_the_ssh_command_line():
     for line in ssh_lines:
         assert not any(word in line for word in PATTERN_WORDS), line
         assert "< deploy/check-logs.sh" in line, line
+
+
+def test_a_line_journald_holds_at_err_counts_whatever_its_words(journal):
+    """#323: the hub marks its errors' priority, so no words are needed."""
+    log = "INFO started\\nsomething broke, quietly\\nINFO after\\n"
+    result, _ = journal(FAKE_LOG=log, FAKE_ERR_LOG="something broke, quietly\\n")
+    assert result.returncode == 1
+    assert "1 error line(s)" in result.stdout
+    assert "something broke, quietly" in result.stdout
+
+
+def test_a_line_found_both_ways_counts_once_in_order(journal):
+    log = "| ERROR | first\\nok\\nTraceback (most recent call last):\\n"
+    result, _ = journal(FAKE_LOG=log, FAKE_ERR_LOG="| ERROR | first\\n")
+    assert "2 error line(s)" in result.stdout
+    assert result.stdout.index("first") < result.stdout.index("Traceback")
+
+
+def test_a_message_journald_stored_as_bytes_is_read(journal, tmp_path):
+    """journald exports a MESSAGE with control bytes as a list of byte values."""
+    fake = tmp_path / "journalctl"
+    fake.write_text("#!/bin/sh\n"
+                    'echo \'{"__REALTIME_TIMESTAMP":"1798700000000000","PRIORITY":"6",'
+                    '"MESSAGE":[27,91,51,49,109,69,82,82,79,82]}\'\n')
+    result, _ = journal()
+    assert result.returncode == 1
+    assert "1 error line(s)" in result.stdout
+
+
+def test_a_long_message_reaches_the_check_whole(journal):
+    """F3 on #391: without --all, -o json writes a field over 4096 bytes as null."""
+    line = "| ERROR | " + "x" * 5000
+    result, args = journal(FAKE_LOG=line)
+    assert "--all" in args
+    assert result.returncode == 1
+    assert "x" * 5000 in result.stdout
+
+
+def test_a_journal_that_is_not_json_is_not_reported_clean(journal, tmp_path):
+    fake = tmp_path / "journalctl"
+    fake.write_text("#!/bin/sh\necho 'Dec 31 nova-hub: plain text'\n")
+    result, _ = journal()
+    assert result.returncode == 2
+    assert "could not parse the journal" in result.stderr

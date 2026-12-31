@@ -41,10 +41,13 @@ ROLLBACK_FILE=$HOME/deploy-rollback-commit.txt
 # The commit the last pinned deploy finished, every step through validation.
 # The checkout comes early, so HEAD alone says only that one started (#381).
 DEPLOYED_FILE=$HOME/deploy-deployed-commit.txt
-# A deploy that has taken its database backup but not finished leaves the
-# backup's stamp here. Every attempt until one finishes keeps that backup, and
-# the rollback commit recorded with it: a second backup would be of a database
-# the first attempt may already have migrated (#381).
+# A deploy that has started changing the live hub, and not finished, leaves
+# four lines here: the commit to roll back to, its phase ("prepared", then
+# "migrating" once alembic starts), its backup's stamp, and the database it
+# backed up. Attempts until one finishes keep its rollback commit. Before
+# migrations they take a fresh backup (the database is untouched, and the hub
+# still running takes writes); after, they keep the one from before migrating,
+# as a second backup would be of a database already migrated (#381).
 PENDING_FILE=$DATA/.nova-hub-deploy-pending
 # How many of this script's own database backups to keep. The newest is the one
 # a rollback would use; the rest are there for the case where a fault is noticed
@@ -84,6 +87,13 @@ step() {
 
 MODE=show
 RESUMING=no
+
+# A deploy that wrote its finished record and was stopped before removing its
+# pending one did finish: the finished record wins. An attempt in progress never has both, as
+# it removes the finished record before writing its pending one.
+if [ -f "$DEPLOYED_FILE" ] && [ -f "$PENDING_FILE" ]; then
+  rm -f "$PENDING_FILE"
+fi
 TARGET=
 case "$1" in
   "") ;;
@@ -337,34 +347,54 @@ fi
 
 echo
 echo "=== database backup before anything moves ==="
-PENDING_STAMP=
+# write_pending PHASE: record this attempt (see PENDING_FILE), atomically.
+write_pending() {
+  printf '%s\n%s\n%s\n%s\n' "$ROLLBACK_COMMIT" "$1" "$STAMP" "$DB" > "$PENDING_FILE.tmp"
+  mv "$PENDING_FILE.tmp" "$PENDING_FILE"
+}
+PENDING_PHASE=
+ROLLBACK_COMMIT=$(git rev-parse HEAD)
 if [ -f "$PENDING_FILE" ]; then
-  PENDING_STAMP=$(head -n 1 "$PENDING_FILE")
-  case "$PENDING_STAMP" in
-    [0-9]*-[0-9]*) ;;
-    *) PENDING_STAMP= ;;
-  esac
-fi
-if [ -n "$PENDING_STAMP" ] && [ -f "$DATA/nova-hub.db.bak-deploy-$PENDING_STAMP" ]; then
-  STAMP=$PENDING_STAMP
-  echo "an earlier deploy didn't finish: keeping its backup, from before it moved anything"
-  ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
-  if [ "$MODE" != here ]; then
-    echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
+  PENDING_ROLLBACK=$(sed -n 1p "$PENDING_FILE")
+  PENDING_PHASE=$(sed -n 2p "$PENDING_FILE")
+  PENDING_STAMP=$(sed -n 3p "$PENDING_FILE")
+  PENDING_DB=$(sed -n 4p "$PENDING_FILE")
+  echo "an earlier deploy didn't finish ($PENDING_PHASE)"
+  ROLLBACK_COMMIT=$PENDING_ROLLBACK
+  if [ "$PENDING_PHASE" = migrating ]; then
+    if [ "$PENDING_DB" != "$DB" ]; then
+      echo "STOP: it was migrating $PENDING_DB, and config.toml now names $DB."
+      echo "Nothing has changed. Reconcile the two, then remove $PENDING_FILE"
+      echo "to take a fresh backup."
+      exit 1
+    fi
+    case "$PENDING_STAMP" in
+      [0-9]*-[0-9]*) ;;
+      *) PENDING_STAMP= ;;
+    esac
+    if [ -z "$PENDING_STAMP" ] || [ ! -f "$DATA/nova-hub.db.bak-deploy-$PENDING_STAMP" ]; then
+      echo "STOP: its backup from before migrating (nova-hub.db.bak-deploy-$PENDING_STAMP) is gone."
+      echo "Nothing has changed. Remove $PENDING_FILE to go on with a backup"
+      echo "of the database as it is now, which may be part-migrated."
+      exit 1
+    fi
   fi
+elif [ "$MODE" != here ] && [ "$RESUMING" = yes ]; then
+  # HEAD is the target already, from a deploy that stopped before pending
+  # records existed: the commit to go back to is the one it recorded.
+  ROLLBACK_COMMIT=$(cat "$ROLLBACK_FILE" 2>/dev/null || git rev-parse HEAD)
+fi
+if [ "$PENDING_PHASE" = migrating ]; then
+  STAMP=$PENDING_STAMP
+  echo "keeping its backup, from before it migrated:"
 else
   db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
-  ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
-  if [ "$MODE" != here ] && [ "$RESUMING" = yes ]; then
-    # HEAD is the target already, from a deploy that stopped before this
-    # record existed: the commit to go back to is the one it recorded.
-    echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
-  elif [ "$MODE" != here ]; then
-    git rev-parse HEAD > "$ROLLBACK_FILE"
-    echo "rollback commit recorded: $(git rev-parse --short HEAD)"
-  fi
-  printf '%s\n' "$STAMP" > "$PENDING_FILE.tmp"
-  mv "$PENDING_FILE.tmp" "$PENDING_FILE"
+fi
+ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
+if [ "$MODE" != here ]; then
+  printf '%s\n' "$ROLLBACK_COMMIT" > "$ROLLBACK_FILE.tmp"
+  mv "$ROLLBACK_FILE.tmp" "$ROLLBACK_FILE"
+  echo "rollback commit: $(echo "$ROLLBACK_COMMIT" | cut -c1-7)"
 fi
 
 echo
@@ -384,10 +414,16 @@ KEPT=$(ls -1t "$DATA"/nova-hub.db.bak-deploy-* 2>/dev/null | sed 's|.*/|  |')
 echo "kept:"
 [ -n "$KEPT" ] && echo "$KEPT" || echo "  (none)"
 
+# From here the live hub changes: no earlier deploy is finished any more, even
+# one of this same commit, and this one is pending until it finishes (#381).
+rm -f "$DEPLOYED_FILE"
+if [ "$PENDING_PHASE" = migrating ]; then
+  write_pending migrating
+else
+  write_pending prepared
+fi
+
 if [ "$MODE" != here ]; then
-  # From here the live tree changes: no earlier deploy is finished any more,
-  # even one of this same commit (#381).
-  rm -f "$DEPLOYED_FILE"
   echo
   echo "=== check out $TARGET ==="
   # Detached on purpose. config.toml and frontend/dist are gitignored, so neither
@@ -439,6 +475,7 @@ cd "$LIVE"
 echo
 echo "=== apply migrations ==="
 .venv/bin/alembic current 2>&1 | tail -1
+write_pending migrating
 step .venv/bin/alembic upgrade head
 echo "now at:"
 .venv/bin/alembic current 2>&1 | tail -1

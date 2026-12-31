@@ -8,7 +8,9 @@
   records the commit only once every step has passed
   (`~/deploy-deployed-commit.txt`), and a rerun at a checked-out but unfinished
   target does every step again, keeping the rollback commit it had.
-- **Retrying a deploy keeps the database backup from before the first
-  attempt** (#381). Every attempt until one finishes reuses that backup and
-  rollback commit, so none takes a copy of a database the failed attempt
-  already migrated, and pruning never removes it.
+- **Retrying a deploy names the right backup and rollback commit** (#381). An
+  attempt that has started changing the hub leaves a pending record in the data
+  folder. Until a deploy finishes, every attempt keeps its rollback commit.
+  Before migrations a retry takes a fresh backup, since the running hub kept
+  taking writes. After them it keeps the backup from before migrating, never
+  prunes it, and stops if `config.toml` now names another database.

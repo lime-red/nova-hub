@@ -262,3 +262,72 @@ def test_retries_keep_the_backup_from_before_the_first_attempt(hub, tmp_path):
     result, _ = hub("--ref", "main", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok")
     assert result.returncode == 0, result.stdout
     assert "keeping its backup" not in result.stdout
+
+
+def _rows(db):
+    import sqlite3
+    con = sqlite3.connect(db)
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS t (v TEXT)")
+        return [r[0] for r in con.execute("SELECT v FROM t ORDER BY v")]
+    finally:
+        con.close()
+
+
+def _write(db, value):
+    import sqlite3
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("CREATE TABLE IF NOT EXISTS t (v TEXT)")
+        con.execute("INSERT INTO t VALUES (?)", (value,))
+    con.close()
+
+
+def test_a_retry_before_migrations_backs_up_the_database_as_it_is_now(hub, tmp_path):
+    """F4 on #387: the first attempt failed before touching the database and
+    the hub kept taking writes; the retry's backup must hold them."""
+    data = tmp_path / "nova-data"
+    _write(data / "nova-hub.db", "before")
+    _push_branch_with_pin(hub, "3.14")
+    assert _deploy(hub, FAKE_PNPM="bad")[0].returncode == 1
+    _write(data / "nova-hub.db", "between")
+    import time
+    time.sleep(1.1)  # a new stamp
+
+    result, _ = _deploy(hub)
+    assert result.returncode == 0, result.stdout
+    backup = result.stdout.split("restore ", 1)[1].split()[0]
+    assert _rows(backup) == ["before", "between"]
+
+
+def test_a_retry_after_migrations_against_another_database_stops(hub, tmp_path):
+    """F5 on #387: the kept backup is of the database the first attempt
+    migrated, not of the one config.toml names now."""
+    data = tmp_path / "nova-data"
+    _push_branch_with_pin(hub, "3.14")
+    assert _deploy(hub, FAKE_VALIDATE="bad")[0].returncode == 1
+    (hub.live / "config.toml").write_text(f'[database]\npath = "{data / "other.db"}"\n')
+
+    result, calls = _deploy(hub)
+    assert result.returncode == 1
+    assert "STOP: it was migrating" in result.stdout
+    assert "Nothing has changed" in result.stdout
+    assert "Deployed" not in result.stdout
+
+
+def test_a_finished_record_wins_over_a_pending_one_left_behind(hub, tmp_path):
+    """F6 on #387: stopped between writing the finished record and removing
+    the pending one, the deploy did finish; the next one starts afresh."""
+    data = tmp_path / "nova-data"
+    _push_branch_with_pin(hub, "3.14")
+    assert _deploy(hub, FAKE_VALIDATE="bad")[0].returncode == 1
+    stale = (data / ".nova-hub-deploy-pending").read_text()
+    assert _deploy(hub)[0].returncode == 0
+    (data / ".nova-hub-deploy-pending").write_text(stale)
+    deployed = (hub.home / "deploy-deployed-commit.txt").read_text().strip()
+
+    _git(hub.live, "fetch", "-q", "origin")
+    result, _ = hub("--ref", "main", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok")
+    assert result.returncode == 0, result.stdout
+    assert "didn't finish" not in result.stdout
+    assert (hub.home / "deploy-rollback-commit.txt").read_text().strip() == deployed

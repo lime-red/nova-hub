@@ -12,7 +12,8 @@
 # once-per-machine step; every run after that restores from those fixtures.
 #
 # --setup syncs the rig interpreter from uv.lock: the product's own versions,
-# plus the dev and rig groups (pytest, bre-agent). It is exact, so the venv
+# plus the dev and rig groups (pytest, bre-agent), on the Python the repo pins
+# (fetched into /srv/novatest/python when the host lacks it). It is exact, so the venv
 # holds what the lock says and nothing else. Without it a missing dependency
 # surfaces as an ImportError from inside a walk, which reads like a broken test
 # rather than a half-built machine, so every run checks first and says plainly
@@ -156,8 +157,32 @@ if (( setup )); then
         echo "no uv at $UV (set UV, or install it to /usr/local/bin)" >&2
         exit 1
     fi
-    UV_PROJECT_ENVIRONMENT="$(dirname "$(dirname "$PYTHON")")" \
+    # The Python itself (.python-version, #314) is uv's to fetch when the host
+    # lacks it, and uv's own store is under the rig owner's private home, where
+    # the node users could not run it through sudo -u. So it goes in a shared
+    # store, made once by root.
+    store="${NOVATEST_PYTHON_STORE:-/srv/novatest/python}"
+    if [[ ! -d "$store" || ! -w "$store" ]]; then
+        echo "no shared Python store at $store that $(id -un) can write. Make it once with:" >&2
+        echo "  sudo install -d -o $(id -un) -g $(id -gn) -m 755 $store" >&2
+        exit 1
+    fi
+    venv="$(dirname "$(dirname "$PYTHON")")"
+    UV_PYTHON_INSTALL_DIR="$store" UV_PROJECT_ENVIRONMENT="$venv" \
         "$UV" sync --project "$REPO" --frozen --group dev --group rig
+    # A venv built afresh takes the umask's modes: every node user runs it.
+    chmod -R a+rX "$store" "$venv"
+    real=$(readlink -f "$PYTHON")
+    d="$real"
+    while :; do
+        mode=$(stat -c %a "$d")
+        if (( ! ( 8#$mode & 1 ) )); then
+            echo "the rig interpreter $real is out of the node users' reach: $d is mode $mode" >&2
+            exit 1
+        fi
+        [[ "$d" == / ]] && break
+        d=$(dirname "$d")
+    done
 fi
 
 # --collect: only list what the whole suite (every part) would play, with the

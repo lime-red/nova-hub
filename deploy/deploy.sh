@@ -295,6 +295,29 @@ if [ "$BUILD_FRONTEND" = no ]; then
   echo "built by CI from $(echo "$BUILT_FROM" | cut -c1-7), checksum ok"
 fi
 
+if [ "$MODE" = here ]; then
+  echo
+  echo "=== the venv this tree needs (dry run, before anything moves) ==="
+  PLAN=$("$UV" sync --frozen --dry-run 2>&1) \
+    || { echo "$PLAN"; echo "STOP: uv cannot plan the venv. Nothing in the venv has changed."; exit 1; }
+  # A venv built afresh (another Python: .python-version, #314) keeps nothing
+  # the lock lacks, --inexact or not, so the telemetry wrapper would go and
+  # the unit crash-loop (#213). Stop before the swap, not after it.
+  if echo "$PLAN" | grep -qE '^Would replace' && [ "$NOVA_HUB_ALLOW_VENV_LOSSES" != 1 ]; then
+    echo "STOP: uv would build the venv afresh:"
+    echo "$PLAN" | grep -E '^(Using|Would replace)'
+    echo "Anything installed outside uv.lock (the telemetry wrapper on dev) would go."
+    echo "Nothing has changed. Rebuild the venv the way the"
+    echo "nova_hub ansible role does, or run again with NOVA_HUB_ALLOW_VENV_LOSSES=1."
+    exit 1
+  fi
+  EXTRAS=$(echo "$PLAN" | venv_losses | grep '^  removes' || true)
+  if [ -n "$EXTRAS" ]; then
+    echo "kept, though not in uv.lock:"
+    echo "$EXTRAS" | sed 's/^  removes */  /'
+  fi
+fi
+
 echo
 echo "=== database backup before anything moves ==="
 db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
@@ -341,24 +364,6 @@ echo "=== sync the venv from uv.lock ==="
 # and the next restart crash-looped (#215). What an exact sync would have
 # removed is listed, so a stale package is still seen.
 if [ "$MODE" = here ]; then
-  PLAN=$("$UV" sync --frozen --dry-run 2>&1) \
-    || { echo "$PLAN"; echo "STOP: uv cannot plan the venv. Nothing in the venv has changed."; exit 1; }
-  # A venv built afresh (another Python: .python-version, #314) keeps nothing
-  # the lock lacks, --inexact or not, so the telemetry wrapper would go and
-  # the unit crash-loop (#213). Stop before the swap, not after it.
-  if echo "$PLAN" | grep -qE '^Would replace' && [ "$NOVA_HUB_ALLOW_VENV_LOSSES" != 1 ]; then
-    echo "STOP: uv would build the venv afresh:"
-    echo "$PLAN" | grep -E '^(Using|Would replace)'
-    echo "Anything installed outside uv.lock (the telemetry wrapper on dev) would go."
-    echo "The migrations and frontend are not applied yet. Rebuild the venv the way the"
-    echo "nova_hub ansible role does, or run again with NOVA_HUB_ALLOW_VENV_LOSSES=1."
-    exit 1
-  fi
-  EXTRAS=$(echo "$PLAN" | venv_losses | grep '^  removes' || true)
-  if [ -n "$EXTRAS" ]; then
-    echo "kept, though not in uv.lock:"
-    echo "$EXTRAS" | sed 's/^  removes */  /'
-  fi
   step "$UV" sync --frozen --inexact
 else
   step "$UV" sync --frozen --no-dev

@@ -119,8 +119,15 @@ def test_a_target_with_no_pin_is_probed_without_one(hub):
 
 
 def test_here_stops_before_a_venv_rebuild(hub):
-    """The rebuild would drop what the lock lacks: dev's telemetry wrapper (#213)."""
+    """The rebuild would drop what the lock lacks: dev's telemetry wrapper (#213).
+    It stops before the backup, so a refusal repeated by dev-sync's timer
+    can't rotate the earlier deploys' backups away (F2 on PR #380)."""
+    data = hub.live.parent / "nova-data"
+    seeded = {f"nova-hub.db.bak-deploy-2026122{n}-000000": f"backup {n}" for n in range(3)}
+    for name, text in seeded.items():
+        (data / name).write_text(text)
     result, calls = hub("--here", FAKE_PLAN=REBUILD)
+    assert {p.name: p.read_text() for p in data.glob("nova-hub.db.bak-deploy-*")} == seeded
     assert result.returncode == 1, result.stdout
     assert "STOP: uv would build the venv afresh" in result.stdout
     assert "Using CPython 3.14.10" in result.stdout

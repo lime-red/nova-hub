@@ -316,12 +316,24 @@
         no_log: true
 
       # ── Python virtual environment and dependencies ─────────────
+      # A release from before the pin (#314) has no .python-version and accepts
+      # any Python from 3.12 up, so uv would take its newest (once 3.15, which
+      # cffi had no wheel for). Those releases ran on 3.13: keep them there.
+      - name: Check whether this release pins its Python
+        ansible.builtin.stat:
+            path: "{{ nova_hub_dir }}/.python-version"
+        become: true
+        become_user: "{{ nova_hub_user }}"
+        register: python_pin
+
       # Synced from uv.lock, exactly: the venv holds the locked versions and
       # nothing else, the same set CI and the rig run (#126). --no-dev leaves
       # pytest out; requirements.txt is only the lock's export now.
       - name: Sync the venv from uv.lock
         ansible.builtin.command:
-            cmd: /home/{{ nova_hub_user }}/.local/bin/uv sync --frozen --no-dev
+            cmd: >-
+                /home/{{ nova_hub_user }}/.local/bin/uv sync --frozen --no-dev
+                {{ '' if python_pin.stat.exists else '--python 3.13' }}
             chdir: "{{ nova_hub_dir }}"
         become: true
         become_user: "{{ nova_hub_user }}"

@@ -10,7 +10,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_db
-from backend.core.scope import Scope, get_scope, runs_touching
+from backend.core.scope import Scope, get_scope, runs_touching, get_read_scope
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
 from backend.core.clock import utcnow
@@ -108,7 +108,7 @@ def _problem_clause():
 
 
 @router.get("/runs", response_model=List[ProcessingRunResponse], summary="List Processing Runs")
-async def list_runs(
+def list_runs(
     limit: int = Query(50, ge=1, le=200, description="Number of runs to return"),
     before_id: Optional[int] = Query(None, description="Only runs older than this one: "
                                      "the last id of the previous page"),
@@ -119,7 +119,7 @@ async def list_runs(
                            "unconsumed or quarantined"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only runs started in "
                                 "the last this many days; all when omitted"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -182,11 +182,11 @@ async def list_runs(
 
 @router.get("/runs/summary", response_model=ProcessingRunSummary,
             summary="Summarise Processing Runs")
-async def summarise_runs(
+def summarise_runs(
     league_id: Optional[int] = Query(None, description="Only runs in this league"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only runs started in "
                                 "the last this many days; all when omitted"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """

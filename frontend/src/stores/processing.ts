@@ -57,17 +57,22 @@ export const useProcessingStore = defineStore('processing', () => {
   const error = ref<string | null>(null)
 
   // Actions
+  // Only the newest call may fill the store: since #369 the hub answers
+  // these reads in parallel, so an older, slower answer can land last (#397).
+  let loadRunsGeneration = 0
+
   async function loadRuns(limit = 50): Promise<void> {
+    const mine = ++loadRunsGeneration
     loading.value = true
     error.value = null
 
     try {
       const response = await processingApi.listRuns({ limit })
-      runs.value = response.data
+      if (mine === loadRunsGeneration) runs.value = response.data
     } catch (err: unknown) {
-      error.value = apiError(err, 'Failed to load processing runs')
+      if (mine === loadRunsGeneration) error.value = apiError(err, 'Failed to load processing runs')
     } finally {
-      loading.value = false
+      if (mine === loadRunsGeneration) loading.value = false
     }
   }
 

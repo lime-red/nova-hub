@@ -96,17 +96,22 @@ export const useClientsStore = defineStore('clients', () => {
   const error = ref<string | null>(null)
 
   // Actions
+  // Only the newest call may fill the store: since #369 the hub answers
+  // these reads in parallel, so an older, slower answer can land last (#397).
+  let loadClientsGeneration = 0
+
   async function loadClients(): Promise<void> {
+    const mine = ++loadClientsGeneration
     loading.value = true
     error.value = null
 
     try {
       const response = await clientsApi.list()
-      clients.value = response.data
+      if (mine === loadClientsGeneration) clients.value = response.data
     } catch (err: unknown) {
-      error.value = apiError(err, 'Failed to load clients')
+      if (mine === loadClientsGeneration) error.value = apiError(err, 'Failed to load clients')
     } finally {
-      loading.value = false
+      if (mine === loadClientsGeneration) loading.value = false
     }
   }
 

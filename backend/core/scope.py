@@ -14,6 +14,8 @@ hiding things is presentation, not enforcement. A record outside the scope is
 a 404, not a 403, so that ids cannot be probed for existence.
 """
 
+import asyncio
+import weakref
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -21,7 +23,7 @@ from fastapi import Depends, HTTPException
 from sqlalchemy import and_, exists, false, or_
 from sqlalchemy.orm import Session
 
-from backend.core.database import get_db
+from backend.core.database import get_db, read_snapshot
 from backend.core.security import get_current_user
 from backend.models.database import (
     ClientOwner,
@@ -130,6 +132,47 @@ async def get_scope(
 ) -> Scope:
     """FastAPI dependency: the signed-in user's Scope."""
     return scope_for(db, current_user)
+
+
+# The console's slow reads (the dashboard, a league's member status and
+# turnaround, the runs list) run in the thread pool (#369), each holding a
+# database connection while it reads. At most this many at once, so that a
+# burst of page loads cannot take every pooled connection and leave the
+# boards' polls waiting for one (#397 F2). The rest wait on the event loop,
+# holding nothing.
+SLOW_READS = 4
+_slow_reads = weakref.WeakKeyDictionary()  # event loop -> asyncio.Semaphore
+
+
+async def slow_read_slot():
+    """FastAPI dependency: one of SLOW_READS slots, held until the request's
+    dependencies are cleaned up. One semaphore per event loop, as the tests
+    run one loop per client."""
+    loop = asyncio.get_running_loop()
+    slots = _slow_reads.get(loop)
+    if slots is None:
+        slots = _slow_reads[loop] = asyncio.Semaphore(SLOW_READS)
+    async with slots:
+        yield
+
+
+def begin_read(db: Session = Depends(get_db)) -> None:
+    """FastAPI dependency: start the request session's read snapshot."""
+    read_snapshot(db)
+
+
+async def get_read_scope(
+    _slot: None = Depends(slow_read_slot),
+    _snapshot: None = Depends(begin_read),
+    scope: Scope = Depends(get_scope),
+) -> Scope:
+    """FastAPI dependency for a slow read in the thread pool: a slot, then the
+    snapshot, then the user and their Scope, in that order (FastAPI resolves
+    them as listed). The Scope then comes from the same snapshot as the rows
+    it lets through. Begun in the handler, the snapshot came after the scope,
+    so a membership removed in between could show a sysop a roster that no
+    longer holds their board (#397 F1)."""
+    return scope
 
 
 def runs_touching(league_ids):

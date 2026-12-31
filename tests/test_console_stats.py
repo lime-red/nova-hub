@@ -220,3 +220,102 @@ def test_the_activity_feed_reads_a_hub_on_10_as_board_0a(db, league, monkeypatch
     feed = StatsService(db).get_recent_activity(limit=5)
     assert sorted(i["type"] for i in feed) == ["download", "upload"]
     assert feed[0]["type"] == "download" and feed[1]["type"] == "upload"
+
+
+# -- slow reads run in the thread pool (#369) ------------------------------------
+
+THREADED_READS = {
+    "dashboard": ["get_dashboard_stats", "get_recent_activity", "get_active_alerts",
+                  "get_activity_chart", "get_league_chart", "get_dashboard"],
+    "leagues": ["get_league_member_status", "get_league_turnaround"],
+    "clients": ["get_client_league_status", "list_clients"],
+    "processing": ["list_runs", "summarise_runs"],
+}
+
+
+@pytest.mark.parametrize("module, name", [(m, n) for m, ns in THREADED_READS.items() for n in ns])
+def test_a_slow_read_is_a_plain_def_on_a_read_scope(module, name):
+    """An async def's database work held the event loop, and every board's
+    poll waited behind it (#363, #369). A plain def runs in the thread pool,
+    where uploads commit meanwhile, so it takes get_read_scope: a slot, then
+    one snapshot, then the user's scope (#397)."""
+    import importlib
+    import inspect
+
+    from backend.core.scope import get_read_scope
+
+    fn = getattr(importlib.import_module(f"backend.api.management.{module}"), name)
+    assert not inspect.iscoroutinefunction(fn)
+    assert inspect.signature(fn).parameters["scope"].default.dependency is get_read_scope
+
+
+@pytest.fixture
+def sysop_console(db):
+    """A console signed in as a sysop who owns one BBS: a real get_scope."""
+    from backend.models.database import Client, ClientOwner
+    sysop = SysopUser(username="sysop", hashed_password="x", is_superuser=False)
+    client = Client(client_id="bbs-1", client_secret="x", bbs_name="BBS One")
+    db.add_all([sysop, client])
+    db.commit()
+    db.add(ClientOwner(client_id=client.id, sysop_user_id=sysop.id))
+    db.commit()
+    saved = {a: dict(a.dependency_overrides) for a in (app, management_app, service_app)}
+    for a in (app, management_app, service_app):
+        a.dependency_overrides[get_db] = lambda: db
+        a.dependency_overrides[get_current_user] = lambda: sysop
+    yield TestClient(app, base_url="https://testserver")
+    for a, overrides in saved.items():
+        a.dependency_overrides.clear()
+        a.dependency_overrides.update(overrides)
+
+
+def test_the_snapshot_begins_before_the_scope_is_read(db, sysop_console):
+    """#397 F1: the sysop's boards and memberships come from the same snapshot
+    as the dashboard they filter."""
+    db.queries.clear()
+    response = sysop_console.get("/management/api/v1/dashboard")
+    assert response.status_code == 200, response.text
+    statements = [q.strip().split()[0].upper() + " " + q for q in db.queries]
+    begin = next(i for i, q in enumerate(db.queries) if q.strip().upper() == "BEGIN")
+    owners = next(i for i, q in enumerate(db.queries) if "client_owners" in q)
+    assert begin < owners, statements
+
+
+def test_at_most_slow_reads_hold_a_slot_at_once():
+    """#397 F2: a burst of slow page loads leaves connections for the polls."""
+    import asyncio
+
+    from backend.core import scope
+
+    async def burst():
+        held, most = 0, 0
+        release = asyncio.Event()
+
+        async def page():
+            nonlocal held, most
+            gen = scope.slow_read_slot()
+            await gen.__anext__()
+            held += 1
+            most = max(most, held)
+            await release.wait()
+            held -= 1
+            with pytest.raises(StopAsyncIteration):
+                await gen.__anext__()
+
+        tasks = [asyncio.create_task(page()) for _ in range(scope.SLOW_READS + 3)]
+        await asyncio.sleep(0.05)
+        waiting_at_peak = most
+        release.set()
+        await asyncio.gather(*tasks)
+        return waiting_at_peak, most
+
+    at_peak, most = asyncio.run(burst())
+    assert at_peak == most == scope.SLOW_READS
+def test_the_dashboard_reads_one_snapshot(db, league, console, monkeypatch):
+    import backend.core.scope as scope
+    seen = []
+    real = scope.read_snapshot
+    monkeypatch.setattr(scope, "read_snapshot", lambda s: (seen.append(s), real(s)))
+    response = console.get("/management/api/v1/dashboard")
+    assert response.status_code == 200, response.text
+    assert seen == [db]

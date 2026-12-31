@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from backend.api.management.claim import public_url, utc
 from backend.core.config import get_config
-from backend.core.database import get_db, read_snapshot
-from backend.core.scope import Scope, get_scope
+from backend.core.database import get_db
+from backend.core.scope import Scope, get_scope, get_read_scope
 from backend.core.security import get_password_hash, require_admin
 from backend.logging_config import get_logger
 from backend.models.database import (
@@ -60,10 +60,10 @@ router = APIRouter()
 # A plain def, so FastAPI runs it in its thread pool: as an async def its
 # database work held the event loop, and every other request, the clients'
 # polls included, waited behind it (#363). In a thread it no longer runs
-# alone, so it reads from one snapshot (read_snapshot).
+# alone, so it reads from one snapshot, begun before its scope (get_read_scope).
 @router.get("", response_model=List[ClientResponse], summary="List All Clients")
 def list_clients(
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -77,7 +77,6 @@ def list_clients(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)
     stats_service = StatsService(db)
     query = db.query(Client)
     if not scope.is_admin:
@@ -250,9 +249,9 @@ async def get_client(
 
 @router.get("/{client_id}/league-status", response_model=LeagueStatusResponse,
             summary="Client League Status")
-async def get_client_league_status(
+def get_client_league_status(
     client_id: int,
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """

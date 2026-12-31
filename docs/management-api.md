@@ -2732,7 +2732,7 @@ runs the same checks at startup.
 The result is kept, and shown on the league page until the next check.
 
 **Returns:** the league's game, with `preflight_ok` and `preflight_problems`;
-404 if the hub has no game for the league
+404 if the hub has no game for the league; 409 if its setup failed
 
 #### Parameters
 

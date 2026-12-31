@@ -421,7 +421,7 @@ async def run_preflight(
     The result is kept, and shown on the league page until the next check.
 
     **Returns:** the league's game, with `preflight_ok` and `preflight_problems`;
-    404 if the hub has no game for the league
+    404 if the hub has no game for the league; 409 if its setup failed
     """
     from backend.services import preflight
 
@@ -430,6 +430,11 @@ async def run_preflight(
         raise HTTPException(status_code=404, detail="League not found")
     if league.install is None:
         raise HTTPException(status_code=404, detail=f"The hub has no game for {league.full_id}")
+    if league.install.state == "failed":
+        # preflight.run skips a failed setup: there is no game to check.
+        raise HTTPException(status_code=409, detail=(
+            f"{league.full_id}'s game setup failed, so there is nothing to check yet. "
+            "Set the game up again first."))
     problems = preflight.run(db, get_config()._raw, [league])[league.full_id]
     logger.info(f"Preflight of {league.full_id} by {current_user.username}: "
                 + ("; ".join(problems) or "ok"))

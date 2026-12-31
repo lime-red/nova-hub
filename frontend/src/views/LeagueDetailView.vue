@@ -603,7 +603,7 @@ async function handleDelete() {
               <button
                 v-if="leaguesStore.currentLeague.game"
                 class="btn btn-secondary btn-sm"
-                :disabled="preflightRunning"
+                :disabled="preflightRunning || leaguesStore.currentLeague.game.state === 'failed'"
                 @click="handleRunPreflight"
               >{{ preflightRunning ? 'Checking…' : 'Run Preflight' }}</button>
             </div>

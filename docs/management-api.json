@@ -10566,7 +10566,7 @@
     },
     "/api/v1/leagues/{league_id}/preflight": {
       "post": {
-        "description": "Check the hub's game for this league (admin only): that its folders are its\nown and no other league's, that its bbs.cfg names this league, its hub\naddress and (BRE, FE) its own INBOUND in DOS 8.3 names, that its nodes file\nmatches the memberships, and that its image matches its manifest. The hub\nruns the same checks at startup.\n\nThe result is kept, and shown on the league page until the next check.\n\n**Returns:** the league's game, with `preflight_ok` and `preflight_problems`;\n404 if the hub has no game for the league",
+        "description": "Check the hub's game for this league (admin only): that its folders are its\nown and no other league's, that its bbs.cfg names this league, its hub\naddress and (BRE, FE) its own INBOUND in DOS 8.3 names, that its nodes file\nmatches the memberships, and that its image matches its manifest. The hub\nruns the same checks at startup.\n\nThe result is kept, and shown on the league page until the next check.\n\n**Returns:** the league's game, with `preflight_ok` and `preflight_problems`;\n404 if the hub has no game for the league; 409 if its setup failed",
         "operationId": "run_preflight_api_v1_leagues__league_id__preflight_post",
         "parameters": [
           {

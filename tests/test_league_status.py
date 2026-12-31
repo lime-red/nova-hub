@@ -78,6 +78,34 @@ def test_bbsinfo_reads_the_lines_production_writes():
     assert boards[3].last_recon is None and boards[3].version is None
 
 
+def _utc(*parts) -> dt.datetime:
+    return dt.datetime(*parts).astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
+def test_bbsinfo_day_zero_is_the_day_before_the_first():
+    """Prod, 31 Dec 2026 (#363): BRE and FE both wrote 01/00/2027."""
+    text = ("###  BBS Name                                Last Recon        BRE Version\n"
+            "  1) Nova Hub                           01/00/2027  04:35:09      v0.988\n"
+            "  2) Starship Junkyard                  01/00/2027  04:17:57      v0.988\n"
+            "  3) Eye of the Storm                   03/00/2028  02:50:46      v0.988\n"
+            "  4) The Eclipse                        01/01/2027  00:00:01      v0.988\n"
+            "  7) No Recons Recieved\n")
+    boards = game_status.parse_bbsinfo(text)
+    assert boards[1].last_recon == _utc(2026, 12, 31, 4, 35, 9)
+    assert boards[2].last_recon == _utc(2026, 12, 31, 4, 17, 57)
+    assert boards[3].last_recon == _utc(2028, 2, 29, 2, 50, 46)   # a leap year's February
+    assert boards[4].last_recon == _utc(2027, 1, 1, 0, 0, 1)
+    assert boards[7].last_recon is None
+
+
+@pytest.mark.parametrize("stamp", ["13/00/2027  04:35:09", "00/00/2027  04:35:09",
+                                   "01/00/2027  25:00:00", "02/30/2027  01:00:00"])
+def test_bbsinfo_impossible_dates_read_as_unknown(stamp):
+    text = f"  2) Starship Junkyard                  {stamp}      v0.988\n"
+    board = game_status.parse_bbsinfo(text)[2]
+    assert board.last_recon is None and board.version == "v0.988"
+
+
 def test_routes_say_which_boards_the_game_has_no_routing_for():
     assert game_status.parse_routes(routes(missing=(3,))) == {1: True, 2: True, 3: False}
 

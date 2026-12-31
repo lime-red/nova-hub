@@ -367,6 +367,8 @@ const needsHubAddress = computed(() =>
 // This view is reused across league routes: another league's modals close.
 watch(leagueId, () => {
   previewRequest++
+  loadingNodelistText.value = false
+  nodelistTextError.value = null
   showNodelistModal.value = false
   showCoordKeyModal.value = false
   nodelistText.value = null

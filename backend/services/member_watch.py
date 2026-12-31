@@ -42,18 +42,21 @@ def check(db: Session, config: dict, seen: Seen) -> Seen:
             if s.is_hub:
                 continue
             key = (league.id, s.client.id)
-            state = (s.state, s.state_detail)
+            # A state that needs no attention counts as ok: no warning when a
+            # board enters it, no "ok again" when it leaves (#344).
+            state = (("ok", None) if s.state in game_status.NON_WARNING_STATES
+                     else (s.state, s.state_detail))
             now[key] = state
             before = seen.get(key)
-            if before is not None and before[0] == s.state:
+            if before is not None and before[0] == state[0]:
                 continue
             index = s.member.bbs_index if s.member else None
             where = (f"{league.league_id}{league.game_type} "
                      f"{f'{index:02X}' if index is not None else '--'} {s.client.client_id}")
-            label = game_status.STATES.get(s.state, s.state)
-            detail = f" ({s.state_detail})" if s.state_detail else ""
-            if s.state != "ok":
-                logger.warning(f"Member status: {where} is {s.state}: {label}{detail}")
+            label = game_status.STATES.get(state[0], state[0])
+            detail = f" ({state[1]})" if state[1] else ""
+            if state[0] != "ok":
+                logger.warning(f"Member status: {where} is {state[0]}: {label}{detail}")
             elif before is not None:
                 logger.info(f"Member status: {where} is ok again (was {before[0]})")
     return now

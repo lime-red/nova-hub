@@ -69,6 +69,10 @@ STATES = {
     "not_member": "Polls a league it is not a member of",
 }
 
+# States that need no one's attention: the clients list doesn't count them as
+# issues, and member_watch logs no warning for them (#344).
+NON_WARNING_STATES = frozenset({"ok", "rules_pending"})
+
 # "  1) Nova Hub                           10/31/2026  00:36:31      v1.06"
 _BBSINFO_SEEN = re.compile(
     r"^\s*(\d+)\)\s+(.*?)\s+(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2}:\d{2})\s+(\S+)\s*$")
@@ -350,6 +354,7 @@ def _sent(item: dict) -> Optional[dt.datetime]:
 def _ib_view(db: Session, league: League, board: str, hub: str,
              data_dir: Optional[Path], hub_game: Optional["ib_hub_game.HubGame"]) -> GameView:
     view = GameView(source="timecheck")
+    ruleset_at = None             # when the packet that stated view.ruleset came in
     from_board = (db.query(Packet)
                   .filter(Packet.league_id == league.id, Packet.source_bbs_index == board,
                           Packet.dest_bbs_index == hub)
@@ -359,9 +364,17 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
         if p is None:
             continue
         name = p.get("FromBoard")
+        # The newest ruleset and the protocol stated with it: a packet may
+        # carry either a TimeCheck or a ruleset without the other, so the
+        # search goes on past the newest reply until both are found.
         if view.ruleset is None and ib_packet._str(p.get("Ruleset")):
             view.ruleset = ib_packet._str(p.get("Ruleset"))
             view.protocol = ib_packet._int(p.get("Protocol"))
+            ruleset_at = packet.uploaded_at
+        if view.heard:
+            if view.ruleset:
+                break
+            continue
         # Two kinds of TimeCheck show the board's game ran: a probe of its own
         # (From is the board; Sent is its own clock, so the moment it ran), and
         # its echo of a probe sent to it (To is the board; Sent is the prober's
@@ -381,17 +394,21 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
             view.heard = True
             view.last_heard = max(replies)
             view.as_of = packet.uploaded_at
-            break
+            if view.ruleset:
+                break
     to_board = (db.query(Packet)
                 .filter(Packet.league_id == league.id, Packet.source_bbs_index == hub)
                 .order_by(Packet.id.desc()).limit(IB_PACKETS_READ).all())
     for packet in to_board:
         p = _stored_json(packet, data_dir)
-        if p is not None and p.get("Version"):
-            view.hub_version = ib_packet._str(p.get("Version"))
+        if p is None:
+            continue
+        view.hub_version = view.hub_version or ib_packet._str(p.get("Version"))
+        if view.league_ruleset is None:
             view.league_ruleset = ib_packet._str(p.get("Ruleset"))
             if view.league_ruleset:
                 view.hub_protocol = ib_packet._int(p.get("Protocol"))
+        if view.hub_version and view.league_ruleset:
             break
     # A bounce: the hub's game refused the board's packet and said why, to it.
     bounced = (db.query(Packet)
@@ -407,15 +424,20 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
     if hub_game is not None:
         view.min_version = hub_game.min_board_version
         if not view.league_ruleset and hub_game.ruleset:
+            # The world keeps the fingerprint but not the protocol it was
+            # computed under, so that stays unknown.
             view.league_ruleset = hub_game.ruleset
-            view.hub_protocol = hub_game.protocol
+            view.hub_protocol = None
         b = hub_game.board_at(int(board, 16))
         if b is not None:
             view.last_accepted = b.last_packet
             view.version = view.version or b.version
-            if b.ruleset and b.ruleset != view.ruleset:
-                # The hub game's own record, newer than the packets read:
-                # which protocol it was stated under is unknown.
+            # The hub game's own record replaces the packets' unless it is
+            # older than the packet that stated the ruleset (an upload the
+            # game hasn't processed yet). Its protocol is unknown.
+            world_is_older = (ruleset_at is not None and hub_game.saved is not None
+                              and hub_game.saved < ruleset_at)
+            if b.ruleset and b.ruleset != view.ruleset and not world_is_older:
                 view.ruleset, view.protocol = b.ruleset, None
             view.held = dict(b.held)
             view.protocol_held = b.protocol_held
@@ -526,15 +548,18 @@ def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
     if g is not None and g.source == "timecheck":
         # IB boards may run any version from the league's minimum up, so a
         # version unlike the hub's is not a fault; rules unlike the league's are.
-        if not is_hub and g.ruleset and g.league_ruleset and g.ruleset != g.league_ruleset:
+        if not is_hub and g.ruleset and g.league_ruleset:
             told = f". It was told: {g.notice}" if g.notice else ""
-            # Fingerprints from different protocols are not comparable: right
-            # after a game update the two sides differ with the same settings.
+            # Fingerprints from different protocols are not comparable, equal
+            # or not: right after a game update the two sides differ with the
+            # same settings.
             if g.protocol is not None and g.hub_protocol is not None \
                     and g.protocol != g.hub_protocol:
                 return "rules_pending", (f"board states protocol {g.protocol}, the hub's last "
                                          f"packet protocol {g.hub_protocol}; the rulesets are "
                                          f"compared once both state the same one" + told)
+            if g.ruleset == g.league_ruleset:
+                return "ok", None
             return "other_rules", (f"board's ruleset {g.ruleset}, league's {g.league_ruleset}. "
                                    "Normal for a short time after a game update or a rules "
                                    "change" + told)

@@ -56,20 +56,27 @@ const board = ref<number | null>(null)
 const data = ref<TurnaroundResponse | null>(null)
 const failed = ref<string | null>(null)
 
+// Only the newest request may fill the chart: since #369 the hub answers them
+// in parallel, so a slow 180-day journey asked for first can land after the
+// 7-day pickup that replaced it (#397 F3).
+let generation = 0
+
 async function load() {
+  const mine = ++generation
   const id = props.leagueId
   data.value = null
   failed.value = null
   try {
     const r = await leaguesApi.turnaround(id, measure.value, days.value)
-    if (id !== props.leagueId) return
+    if (mine !== generation || id !== props.leagueId) return
     data.value = r.data
     if (board.value !== null && !r.data.series.some((s) => s.bbs_index === board.value)) {
       board.value = null
     }
   } catch (e: unknown) {
+    if (mine !== generation || id !== props.leagueId) return
     const detail = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
-    if (id === props.leagueId) failed.value = detail ?? 'Could not load turnaround'
+    failed.value = detail ?? 'Could not load turnaround'
   }
 }
 

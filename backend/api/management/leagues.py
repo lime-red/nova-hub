@@ -12,8 +12,8 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session, object_session
 
 from backend.core.config import get_config
-from backend.core.database import get_db, read_snapshot
-from backend.core.scope import Scope, get_scope, runs_touching
+from backend.core.database import get_db
+from backend.core.scope import Scope, get_scope, runs_touching, get_read_scope
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
 from backend.core.clock import utcnow
@@ -564,7 +564,7 @@ async def get_league_scores(
             summary="League Member Status")
 def get_league_member_status(
     league_id: int,
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -582,7 +582,6 @@ def get_league_member_status(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     scope.require_league(league_id)
     league = db.query(League).filter(League.id == league_id).first()
     if not league:
@@ -603,7 +602,7 @@ def get_league_turnaround(
     league_id: int,
     measure: str = Query("journey", description="journey, cycle or pickup"),
     days: int = Query(30, ge=1, le=365),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -625,7 +624,6 @@ def get_league_turnaround(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     scope.require_league(league_id)
     league = db.query(League).filter(League.id == league_id).first()
     if not league:

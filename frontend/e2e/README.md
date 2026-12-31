@@ -18,6 +18,11 @@ pages, and never press anything that changes the hub.
   being served, so for a branch, run it against `pnpm exec vite` from the
   branch: `NOVA_UI_URL=http://localhost:5173`. Vite passes the login through
   to the dev hub.
+- `turnaround-race.spec.ts` checks that a league's turnaround chart shows the
+  newest answer when an older, slower one lands after it (#397). It answers
+  `/turnaround` itself, the first request slowly, and lets the page's other
+  reads go to the hub. Like the join form check, run it against the branch's
+  `pnpm exec vite`.
 
 ## Running it on novahub-hl
 

@@ -9,8 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from backend.core.database import get_db, read_snapshot
-from backend.core.scope import Scope, get_scope, runs_touching
+from backend.core.database import get_db
+from backend.core.scope import Scope, get_scope, runs_touching, get_read_scope
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
 from backend.core.clock import utcnow
@@ -119,7 +119,7 @@ def list_runs(
                            "unconsumed or quarantined"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only runs started in "
                                 "the last this many days; all when omitted"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -140,7 +140,6 @@ def list_runs(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     query = _runs_query(db, scope, league_id, days)
     if before_id is not None:
         query = query.filter(ProcessingRun.id < before_id)
@@ -187,7 +186,7 @@ def summarise_runs(
     league_id: Optional[int] = Query(None, description="Only runs in this league"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only runs started in "
                                 "the last this many days; all when omitted"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -202,7 +201,6 @@ def summarise_runs(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     query = _runs_query(db, scope, league_id, days)
     by_status = dict(
         query.with_entities(ProcessingRun.status, func.count(ProcessingRun.id))

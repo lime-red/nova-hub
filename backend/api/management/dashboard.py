@@ -5,8 +5,8 @@ from typing import List
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from backend.core.database import get_db, read_snapshot
-from backend.core.scope import Scope, get_scope
+from backend.core.database import get_db
+from backend.core.scope import Scope, get_scope, get_read_scope
 from backend.logging_config import get_logger
 from backend.models.database import League, SequenceAlert, SysopUser
 from backend.schemas.dashboard import (
@@ -31,7 +31,7 @@ def _scoped_alerts(db: Session, scope: Scope):
 
 @router.get("/stats", response_model=DashboardStats, summary="Get Dashboard Stats")
 def get_dashboard_stats(
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -45,7 +45,6 @@ def get_dashboard_stats(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
     stats = stats_service.get_dashboard_stats()
 
@@ -62,7 +61,7 @@ def get_dashboard_stats(
 @router.get("/activity", response_model=List[ActivityItem], summary="Get Recent Activity")
 def get_recent_activity(
     limit: int = Query(10, ge=1, le=100, description="Number of items to return"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -79,7 +78,6 @@ def get_recent_activity(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
     activity = stats_service.get_recent_activity(limit=limit)
 
@@ -102,7 +100,7 @@ def get_recent_activity(
 @router.get("/alerts", response_model=List[AlertSummary], summary="Get Active Alerts")
 def get_active_alerts(
     limit: int = Query(5, ge=1, le=50, description="Number of alerts to return"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -119,7 +117,6 @@ def get_active_alerts(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
 
     alerts = (
@@ -152,7 +149,7 @@ def get_active_alerts(
 @router.get("/charts/activity", response_model=ChartData, summary="Get Activity Chart Data")
 def get_activity_chart(
     hours: int = Query(24, ge=1, le=168, description="Number of hours to include"),
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -169,7 +166,6 @@ def get_activity_chart(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
     labels, data = stats_service.get_activity_chart_data(hours=hours)
 
@@ -181,7 +177,7 @@ def get_activity_chart(
 
 @router.get("/charts/leagues", response_model=ChartData, summary="Get League Distribution Chart")
 def get_league_chart(
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -195,7 +191,6 @@ def get_league_chart(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
     labels, data = stats_service.get_league_distribution()
 
@@ -207,7 +202,7 @@ def get_league_chart(
 
 @router.get("", response_model=DashboardResponse, summary="Get Full Dashboard Data")
 def get_dashboard(
-    scope: Scope = Depends(get_scope),
+    scope: Scope = Depends(get_read_scope),
     db: Session = Depends(get_db),
 ):
     """
@@ -221,7 +216,6 @@ def get_dashboard(
       -b cookies.txt
     ```
     """
-    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     stats_service = StatsService(db, scope)
 
     # Get stats

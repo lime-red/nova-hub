@@ -48,12 +48,23 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const error = ref<string | null>(null)
 
   // Actions
+  // Only the newest call may fill the store: since #369 the hub answers
+  // these reads in parallel, so an older, slower answer can land last (#397).
+  let dashboardGeneration = 0
+  let statsGeneration = 0
+  let activityGeneration = 0
+
   async function loadDashboard(): Promise<void> {
+    const mine = ++dashboardGeneration
+    // A full load answers for the parts too.
+    statsGeneration++
+    activityGeneration++
     loading.value = true
     error.value = null
 
     try {
       const response = await dashboardApi.getFull()
+      if (mine !== dashboardGeneration) return
       const data = response.data
 
       stats.value = data.stats
@@ -62,27 +73,29 @@ export const useDashboardStore = defineStore('dashboard', () => {
       activityChart.value = data.activity_chart
       leagueChart.value = data.league_chart
     } catch (err: unknown) {
-      error.value = apiError(err, 'Failed to load dashboard')
+      if (mine === dashboardGeneration) error.value = apiError(err, 'Failed to load dashboard')
     } finally {
-      loading.value = false
+      if (mine === dashboardGeneration) loading.value = false
     }
   }
 
   async function loadStats(): Promise<void> {
+    const mine = ++statsGeneration
     try {
       const response = await dashboardApi.getStats()
-      stats.value = response.data
+      if (mine === statsGeneration) stats.value = response.data
     } catch (err: unknown) {
-      error.value = apiError(err, 'Failed to load stats')
+      if (mine === statsGeneration) error.value = apiError(err, 'Failed to load stats')
     }
   }
 
   async function loadActivity(limit = 20): Promise<void> {
+    const mine = ++activityGeneration
     try {
       const response = await dashboardApi.getActivity(limit)
-      activity.value = response.data
+      if (mine === activityGeneration) activity.value = response.data
     } catch (err: unknown) {
-      error.value = apiError(err, 'Failed to load activity')
+      if (mine === activityGeneration) error.value = apiError(err, 'Failed to load activity')
     }
   }
 

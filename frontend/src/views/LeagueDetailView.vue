@@ -189,15 +189,27 @@ function openReset(resetId: number) {
 // Each member's polls, queue and the hub game's view; null while loading.
 const memberStatus = ref<LeagueStatusResponse | null>(null)
 
+// Only the newest call may fill it, and only for the page still shown: since
+// #369 the hub answers in parallel, so a slow answer for the last page can land
+// after this one's (#397).
+let statusGeneration = 0
+
 async function loadMemberStatus() {
+  const mine = ++statusGeneration
+  const id = leagueId.value
   try {
-    memberStatus.value = (await leaguesApi.memberStatus(leagueId.value)).data
+    const { data } = await leaguesApi.memberStatus(id)
+    if (mine === statusGeneration && id === leagueId.value) memberStatus.value = data
   } catch {
-    memberStatus.value = { tracking_since: null, rows: [] }
+    if (mine === statusGeneration && id === leagueId.value) {
+      memberStatus.value = { tracking_since: null, rows: [] }
+    }
   }
 }
 
 async function load() {
+  memberStatus.value = null
+  statusGeneration++   // an answer still on its way is for the league before
   await leaguesStore.loadLeague(leagueId.value)
   loadResetFields()
   loadMemberStatus()

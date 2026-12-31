@@ -254,15 +254,27 @@ async function handleRemoveOwner(userId: number) {
 // Each league's polls, queue and the hub game's view; null while loading.
 const leagueStatus = ref<LeagueStatusResponse | null>(null)
 
+// Only the newest call may fill it, and only for the page still shown: since
+// #369 the hub answers in parallel, so a slow answer for the last page can land
+// after this one's (#397).
+let statusGeneration = 0
+
 async function loadLeagueStatus() {
+  const mine = ++statusGeneration
+  const id = clientId.value
   try {
-    leagueStatus.value = (await clientsApi.leagueStatus(clientId.value)).data
+    const { data } = await clientsApi.leagueStatus(id)
+    if (mine === statusGeneration && id === clientId.value) leagueStatus.value = data
   } catch {
-    leagueStatus.value = { tracking_since: null, rows: [] }
+    if (mine === statusGeneration && id === clientId.value) {
+      leagueStatus.value = { tracking_since: null, rows: [] }
+    }
   }
 }
 
 async function load() {
+  leagueStatus.value = null
+  statusGeneration++   // an answer still on its way is for the client before
   await clientsStore.loadClient(clientId.value)
   await Promise.all([loadClaimStatus(), loadUsers(), loadRequests(), loadLeagueStatus()])
 }

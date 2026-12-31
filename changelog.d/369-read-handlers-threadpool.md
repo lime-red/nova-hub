@@ -6,4 +6,5 @@
   pool, at most four at a time so polls always find a database connection.
   Each reads from one snapshot, begun before the user's access is read, so the
   rows and what the user may see agree. The Clients list (#365) takes the same
-  path. The turnaround chart shows only the answer to its newest request.
+  path. The pages that show these reads (the dashboard, the Clients list, the
+  runs, member and league status, turnaround) keep only their newest answer.

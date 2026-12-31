@@ -23,6 +23,10 @@ pages, and never press anything that changes the hub.
   `/turnaround` itself, the first request slowly, and lets the page's other
   reads go to the hub. Like the join form check, run it against the branch's
   `pnpm exec vite`.
+- `member-status-race.spec.ts` goes from one league's page to another's in
+  the app and checks that a slow member-status answer for the first doesn't
+  fill the second's table (#397). It uses the hub's real answers, marked and
+  one held back, so it needs two leagues with members.
 
 ## Running it on novahub-hl
 

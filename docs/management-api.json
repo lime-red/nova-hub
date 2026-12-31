@@ -4392,8 +4392,15 @@
         "description": "What the approval dialog needs to fill in one league",
         "properties": {
           "bbs_index": {
-            "title": "Bbs Index",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbs Index"
           },
           "ftn_address": {
             "anyOf": [
@@ -4446,7 +4453,6 @@
           "league_id",
           "full_id",
           "name",
-          "bbs_index",
           "taken"
         ],
         "title": "LeagueSuggestion",

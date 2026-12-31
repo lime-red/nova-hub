@@ -31,7 +31,7 @@ from backend.schemas.applications import (
     TakenIndex,
 )
 from backend.services import applications
-from backend.services.games import game_for_letter
+from backend.services.games import MAX_BBS_INDEX, game_for_letter
 
 logger = get_logger(context="applications")
 
@@ -199,7 +199,10 @@ def _suggest(db: Session, application: Application, league: League) -> LeagueSug
         address = own_addresses[0] if own_addresses else (
             client.ftn_addresses[0].address if client.ftn_addresses else None)
     if index is None:
-        index = next(i for i in range(1, 256) if i not in taken and i != _hub_index())
+        # None when every index is taken: the review still opens, so the
+        # application can be rejected or granted its other leagues.
+        index = next((i for i in range(1, MAX_BBS_INDEX + 1)
+                      if i not in taken and i != _hub_index()), None)
     return LeagueSuggestion(
         league_id=league.id,
         full_id=league.full_id,

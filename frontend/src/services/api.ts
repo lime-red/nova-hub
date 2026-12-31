@@ -542,6 +542,10 @@ export const leaguesApi = {
   nodelistUrl: (leagueId: number) =>
     `${api.defaults.baseURL}/leagues/${leagueId}/nodelist`,
 
+  // The same file as text, for showing in the page.
+  nodelistText: (leagueId: number) =>
+    api.get<string>(`/leagues/${leagueId}/nodelist`, { responseType: 'text', transformResponse: (d) => d }),
+
   generateNodelist: (leagueId: number) =>
     api.post<{ filename: string, members: number, changed: boolean, warnings: string[] }>(
       `/leagues/${leagueId}/generate-nodelist`),

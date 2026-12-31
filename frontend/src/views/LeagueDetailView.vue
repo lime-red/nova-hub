@@ -323,6 +323,49 @@ async function handleSendReconRequest() {
   sendingRecon.value = false
 }
 
+// The nodelist and the Coordinator key open in modals (#333): the nodelist's
+// text is fetched when its modal opens, and again after Regenerate.
+const showHubBoardInfo = ref(false)
+const showNodelistModal = ref(false)
+const showCoordKeyModal = ref(false)
+const nodelistText = ref<string | null>(null)
+const nodelistTextError = ref<string | null>(null)
+const loadingNodelistText = ref(false)
+
+async function loadNodelistText() {
+  loadingNodelistText.value = true
+  nodelistTextError.value = null
+  try {
+    nodelistText.value = (await leaguesApi.nodelistText(leagueId.value)).data
+  } catch (e: any) {
+    nodelistText.value = null
+    nodelistTextError.value = apiError(e, 'Could not load the nodelist.')
+  } finally {
+    loadingNodelistText.value = false
+  }
+}
+
+async function openNodelist() {
+  nodelistResult.value = null
+  nodelistError.value = null
+  showNodelistModal.value = true
+  if (leaguesStore.currentLeague?.nodelist) await loadNodelistText()
+  else nodelistText.value = null
+}
+
+// No nodelist yet: open the modal on the result of generating the first one.
+async function generateFirstNodelist() {
+  nodelistText.value = null
+  nodelistTextError.value = null
+  showNodelistModal.value = true
+  await regenerateNodelist()
+}
+
+async function regenerateNodelist() {
+  await handleGenerateNodelist()
+  if (leaguesStore.currentLeague?.nodelist) await loadNodelistText()
+}
+
 // Run Preflight on the hub's game; its result replaces the game on the page.
 const preflightRunning = ref(false)
 const preflightError = ref<string | null>(null)
@@ -496,11 +539,26 @@ async function handleDelete() {
                   <dt>Hub's Board</dt>
                   <dd>
                     <span class="font-mono">{{ leaguesStore.currentLeague.ib_hub_relay ? '1 RELAY' : '1' }}</span>
-                    <span class="text-muted">
-                      {{ leaguesStore.currentLeague.ib_hub_relay
-                        ? '(a relay: players see it only in Travel Times)'
-                        : '(listed to players as a planet)' }}
-                    </span>
+                    <button
+                      type="button"
+                      class="info-toggle"
+                      :aria-expanded="showHubBoardInfo"
+                      aria-label="What this means"
+                      title="What this means"
+                      @click="showHubBoardInfo = !showHubBoardInfo"
+                    >&#9432;</button>
+                    <p v-if="showHubBoardInfo" class="form-hint mt-1">
+                      <template v-if="leaguesStore.currentLeague.ib_hub_relay">
+                        The hub's board is written into the roster as <code>1 RELAY</code>: it
+                        passes mail between boards but takes no realms, and players see it only
+                        in Travel Times, not as a planet they can play on.
+                      </template>
+                      <template v-else>
+                        The hub's board is written into the roster as <code>1</code>: players see it
+                        as a planet like any other board's, and can make realms on it.
+                      </template>
+                      Change it under Edit League.
+                    </p>
                     <div v-if="hubPlayers.length" class="alert alert-warning mt-2">
                       <template v-if="leaguesStore.currentLeague.ib_hub_relay">
                         The hub's board still has {{ hubPlayersText }}. As a relay it
@@ -533,62 +591,43 @@ async function handleDelete() {
                 <div class="info-item">
                   <dt>Nodelist</dt>
                   <dd>
-                    <template v-if="leaguesStore.currentLeague.nodelist">
-                      <a
-                        class="font-mono"
-                        :href="leaguesApi.nodelistUrl(leaguesStore.currentLeague.id)"
-                        download
-                      >{{ leaguesStore.currentLeague.nodelist.filename }}</a>
-                      <span class="text-muted nodelist-age">
-                        written {{ new Date(leaguesStore.currentLeague.nodelist.modified_at).toLocaleString() }}
-                      </span>
-                    </template>
-                    <span v-else class="badge badge-warning">Not generated yet</span>
                     <button
-                      v-if="authStore.isAdmin"
-                      class="btn btn-secondary btn-sm nodelist-generate"
-                      :disabled="generatingNodelist"
-                      @click="handleGenerateNodelist"
-                    >{{ generatingNodelist ? 'Generating…' : 'Generate' }}</button>
+                      v-if="leaguesStore.currentLeague.nodelist"
+                      type="button"
+                      class="link-button font-mono"
+                      @click="openNodelist"
+                    >{{ leaguesStore.currentLeague.nodelist.filename }}</button>
+                    <template v-else>
+                      <span class="badge badge-warning">Not generated yet</span>
+                      <button
+                        v-if="authStore.isAdmin"
+                        class="btn btn-secondary btn-sm nodelist-generate"
+                        :disabled="generatingNodelist"
+                        @click="generateFirstNodelist"
+                      >{{ generatingNodelist ? 'Generating…' : 'Generate' }}</button>
+                    </template>
                   </dd>
                 </div>
                 <div v-if="isImmortalBarons" class="info-item">
                   <dt>Coordinator Key</dt>
                   <dd>
-                    <span
+                    <button
                       v-if="leaguesStore.currentLeague.coordinator_key"
-                      class="font-mono"
-                      :title="leaguesStore.currentLeague.coordinator_key"
-                    >{{ leaguesStore.currentLeague.coordinator_key.slice(0, 12) }}…</span>
+                      type="button"
+                      class="link-button font-mono"
+                      title="Show the whole key"
+                      @click="showCoordKeyModal = true"
+                    >{{ leaguesStore.currentLeague.coordinator_key.slice(0, 12) }}…</button>
                     <span v-else class="badge badge-warning">None yet</span>
                   </dd>
                 </div>
               </dl>
-              <p v-if="isImmortalBarons && leaguesStore.currentLeague.coordinator_key" class="form-hint mt-2">
-                Members' clients fetch the Coordinator key from the hub and record it themselves.
-                A board without a client records it by hand:
-                <code>immortal-barons -coord-key {{ leaguesStore.currentLeague.coordinator_key }}</code>
-              </p>
-              <p v-else-if="leaguesStore.currentLeague.coordinator_key_problem" class="form-hint mt-2">
+              <p v-if="isImmortalBarons && !leaguesStore.currentLeague.coordinator_key
+                         && leaguesStore.currentLeague.coordinator_key_problem" class="form-hint mt-2">
                 {{ leaguesStore.currentLeague.coordinator_key_problem }}
               </p>
               <div v-if="reconError" class="alert alert-error mt-2">{{ reconError }}</div>
               <p v-else-if="reconSent" class="form-hint mt-2">{{ reconSent }}.</p>
-              <div v-if="nodelistError" class="alert alert-error mt-2">{{ nodelistError }}</div>
-              <div v-else-if="nodelistResult?.warnings.length" class="alert alert-warning mt-2">
-                <div v-if="nodelistResult.changed">Wrote {{ nodelistResult.filename }} ({{ nodelistResult.members }} members), but:</div>
-                <div v-else>{{ nodelistResult.filename }} is already up to date ({{ nodelistResult.members }} members), but:</div>
-                <div v-for="w in nodelistResult.warnings" :key="w">{{ w }}</div>
-              </div>
-              <p v-else-if="nodelistResult?.changed" class="form-hint mt-2">
-                Wrote {{ nodelistResult.filename }} with {{ nodelistResult.members }} members.
-                The hub's game sends it to every member on its next run.
-              </p>
-              <p v-else-if="nodelistResult" class="form-hint mt-2">
-                Checked: {{ nodelistResult.filename }} already matches the {{ nodelistResult.members }}
-                members, so it was left as it is (hence the unchanged time). Members are sent a
-                nodelist only when it changes.
-              </p>
               <p v-if="!leaguesStore.currentLeague.hub_fidonet_address" class="form-hint mt-2">
                 Nodelist generation is blocked for this league until the hub's
                 FidoNet address is set. The previous nodelist is left untouched.
@@ -604,6 +643,7 @@ async function handleDelete() {
                 v-if="leaguesStore.currentLeague.game"
                 class="btn btn-secondary btn-sm"
                 :disabled="preflightRunning"
+                title="Read-only checks of the hub's game: changes nothing in the game, safe on a league under way"
                 @click="handleRunPreflight"
               >{{ preflightRunning ? 'Checking…' : 'Run Preflight' }}</button>
             </div>
@@ -838,6 +878,91 @@ async function handleDelete() {
       </template>
 
       <!-- Edit Modal -->
+      <!-- Nodelist Modal (#333) -->
+      <div v-if="showNodelistModal && leaguesStore.currentLeague" class="modal-overlay" @click.self="showNodelistModal = false">
+        <div class="modal modal-wide">
+          <div class="modal-header">
+            <h3>Nodelist{{ leaguesStore.currentLeague.nodelist ? ` ${leaguesStore.currentLeague.nodelist.filename}` : '' }}</h3>
+            <button class="modal-close" @click="showNodelistModal = false">&times;</button>
+          </div>
+          <div class="modal-body">
+            <p v-if="leaguesStore.currentLeague.nodelist" class="form-hint">
+              Written {{ new Date(leaguesStore.currentLeague.nodelist.modified_at).toLocaleString() }}.
+              The hub's game sends it to every member when it changes.
+            </p>
+            <p v-else class="form-hint">No nodelist has been generated for this league yet.</p>
+            <p v-if="loadingNodelistText" class="text-muted">Loading…</p>
+            <div v-else-if="nodelistTextError" class="alert alert-error">{{ nodelistTextError }}</div>
+            <textarea
+              v-else-if="nodelistText !== null"
+              class="form-input font-mono nodelist-text"
+              readonly
+              rows="16"
+              :value="nodelistText"
+            ></textarea>
+              <div v-if="nodelistError" class="alert alert-error mt-2">{{ nodelistError }}</div>
+              <div v-else-if="nodelistResult?.warnings.length" class="alert alert-warning mt-2">
+                <div v-if="nodelistResult.changed">Wrote {{ nodelistResult.filename }} ({{ nodelistResult.members }} members), but:</div>
+                <div v-else>{{ nodelistResult.filename }} is already up to date ({{ nodelistResult.members }} members), but:</div>
+                <div v-for="w in nodelistResult.warnings" :key="w">{{ w }}</div>
+              </div>
+              <p v-else-if="nodelistResult?.changed" class="form-hint mt-2">
+                Wrote {{ nodelistResult.filename }} with {{ nodelistResult.members }} members.
+                The hub's game sends it to every member on its next run.
+              </p>
+              <p v-else-if="nodelistResult" class="form-hint mt-2">
+                Checked: {{ nodelistResult.filename }} already matches the {{ nodelistResult.members }}
+                members, so it was left as it is (hence the unchanged time). Members are sent a
+                nodelist only when it changes.
+              </p>
+          </div>
+          <div class="modal-footer">
+            <a
+              v-if="leaguesStore.currentLeague.nodelist"
+              class="btn btn-secondary"
+              :href="leaguesApi.nodelistUrl(leaguesStore.currentLeague.id)"
+              download
+            >Download</a>
+            <button
+              v-if="authStore.isAdmin"
+              type="button"
+              class="btn btn-primary"
+              :disabled="generatingNodelist || !leaguesStore.currentLeague.hub_fidonet_address"
+              :title="leaguesStore.currentLeague.hub_fidonet_address ? '' : 'Set the hub\'s FidoNet address first'"
+              @click="regenerateNodelist"
+            >{{ generatingNodelist ? 'Generating…' : 'Regenerate' }}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Coordinator Key Modal (#333) -->
+      <div v-if="showCoordKeyModal && leaguesStore.currentLeague?.coordinator_key" class="modal-overlay" @click.self="showCoordKeyModal = false">
+        <div class="modal modal-wide">
+          <div class="modal-header">
+            <h3>Coordinator Key</h3>
+            <button class="modal-close" @click="showCoordKeyModal = false">&times;</button>
+          </div>
+          <div class="modal-body">
+            <textarea
+              class="form-input font-mono coord-key-text"
+              readonly
+              rows="3"
+              :value="leaguesStore.currentLeague.coordinator_key"
+            ></textarea>
+            <p class="form-hint mt-2">
+              Members' clients fetch the Coordinator key from the hub and record it themselves.
+              A board without a client records it by hand:
+            </p>
+            <textarea
+              class="form-input font-mono coord-key-text"
+              readonly
+              rows="3"
+              :value="`immortal-barons -coord-key ${leaguesStore.currentLeague.coordinator_key}`"
+            ></textarea>
+          </div>
+        </div>
+      </div>
+
       <div v-if="showEditModal" class="modal-overlay" @click.self="showEditModal = false">
         <div class="modal">
           <div class="modal-header">
@@ -1233,6 +1358,43 @@ async function handleDelete() {
 
 .nodelist-generate {
   margin-left: 0.75rem;
+}
+
+.info-toggle,
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.info-toggle {
+  margin-left: 0.4rem;
+  color: var(--color-text-muted, #6b7280);
+}
+
+.link-button {
+  color: var(--color-primary, #2563eb);
+  text-decoration: underline;
+}
+
+.modal-wide {
+  max-width: 48rem;
+  width: 100%;
+}
+
+.nodelist-text,
+.coord-key-text {
+  width: 100%;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+
+.coord-key-text {
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .page {

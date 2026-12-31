@@ -331,3 +331,22 @@ def test_a_finished_record_wins_over_a_pending_one_left_behind(hub, tmp_path):
     assert result.returncode == 0, result.stdout
     assert "didn't finish" not in result.stdout
     assert (hub.home / "deploy-rollback-commit.txt").read_text().strip() == deployed
+
+
+def test_a_second_deploy_stops_while_one_is_running(hub, tmp_path):
+    """F7 on #387: the records assume one deploy at a time."""
+    import fcntl
+    _push_branch_with_pin(hub, "3.14")
+    data = tmp_path / "nova-data"
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=hub.live,
+                          capture_output=True, text=True).stdout
+    with open(hub.home / ".nova-hub-deploy.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the running deploy
+        result, _ = _deploy(hub)
+        assert result.returncode == 1
+        assert "STOP: another nova-hub deploy is running" in result.stdout
+        assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=hub.live,
+                              capture_output=True, text=True).stdout == head
+        assert not (data / ".nova-hub-deploy-pending").exists()
+        assert not list(data.glob("nova-hub.db.bak-deploy-*"))
+    assert _deploy(hub)[0].returncode == 0

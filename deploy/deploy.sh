@@ -87,13 +87,6 @@ step() {
 
 MODE=show
 RESUMING=no
-
-# A deploy that wrote its finished record and was stopped before removing its
-# pending one did finish: the finished record wins. An attempt in progress never has both, as
-# it removes the finished record before writing its pending one.
-if [ -f "$DEPLOYED_FILE" ] && [ -f "$PENDING_FILE" ]; then
-  rm -f "$PENDING_FILE"
-fi
 TARGET=
 case "$1" in
   "") ;;
@@ -104,6 +97,24 @@ case "$1" in
   -*) echo "Usage: deploy.sh [<tag> | --ref <branch|commit> | --here]"; exit 2 ;;
   *) MODE=tag; TARGET=$1 ;;
 esac
+
+if [ "$MODE" != show ]; then
+  # One deploy at a time (#387): the records below assume no other deploy
+  # is reading or writing them. Held on fd 9 until this script exits.
+  exec 9> "$HOME/.nova-hub-deploy.lock"
+  if ! flock -n 9; then
+    echo "STOP: another nova-hub deploy is running (it holds $HOME/.nova-hub-deploy.lock)."
+    echo "Nothing has changed."
+    exit 1
+  fi
+  # A deploy that wrote its finished record and was stopped before removing
+  # its pending one did finish: the finished record wins. An attempt in
+  # progress never has both, as it removes the finished record before
+  # writing its pending one.
+  if [ -f "$DEPLOYED_FILE" ] && [ -f "$PENDING_FILE" ]; then
+    rm -f "$PENDING_FILE"
+  fi
+fi
 
 cd "$LIVE"
 

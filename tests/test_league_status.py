@@ -852,12 +852,16 @@ def test_the_clients_list_reads_one_snapshot(tmp_path):
         engine.dispose()
 
 
-@pytest.mark.parametrize("raw, index", [("01", 1), ("1", 1), ("10", 10), ("0A", 1), (None, 1)])
+@pytest.mark.parametrize("raw, index", [("01", 1), ("1", 1), ("10", 10), ("0A", 1), ("0a", 1),
+                                        (None, 1)])
 def test_the_hubs_index_is_read_as_the_nodelist_reads_it(raw, index):
     """#378: decimal, as the nodelist generator reads it. Hex took a hub on 10
-    for board 16, and so stopped watching that member."""
+    for board 16, and so stopped watching that member. Packet comparisons
+    take the same board, in packet names' hex."""
+    from backend.services.providers.base import hub_hex
     hub = {} if raw is None else {"bbs_index": raw}
     assert game_status.hub_index_from({"hub": hub}) == index
+    assert hub_hex({"hub": hub}) == f"{index:02X}"
 
 
 def test_a_day_00_before_the_first_date_there_is_reads_as_unknown():

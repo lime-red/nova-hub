@@ -104,7 +104,7 @@ data_dir = "./data"
 
 [hub]
 bbs_name = "Your Hub Name"
-bbs_index = "01"  # Hex index for your hub
+bbs_index = "01"  # Your hub's node number, in decimal ("10" is node 10)
 
 [security]
 jwt_secret = "change-me-in-production"  # Generate a secure random key

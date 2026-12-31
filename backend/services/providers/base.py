@@ -34,13 +34,14 @@ logger = get_logger(context="processing")
 
 def index_hex(raw) -> str:
     """[hub] bbs_index, a string like "01", as packet rows store a board: two
-    upper-case hex digits. Read as the number it names, so "1" and "01" are
-    the same board."""
-    raw = str(raw)
+    upper-case hex digits. Read as the decimal number it names, so "1" and
+    "01" are the same board, and anything else is board 01, as the nodelist
+    generator and game_status read it (#378): "0a" upper-cased to 0A here
+    would have taken member 10's packets for the hub's."""
     try:
-        return format(int(raw, 10), "02X")
+        return format(int(str(raw), 10), "02X")
     except ValueError:
-        return raw.upper()
+        return "01"
 
 
 def hub_hex(config: dict) -> str:

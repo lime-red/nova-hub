@@ -202,3 +202,21 @@ def test_health_says_unhealthy_with_a_503_and_not_why(monkeypatch):
     assert r.status_code == 503
     assert r.json()["database"] == "unhealthy"
     assert "secret" not in r.text
+
+
+def test_the_activity_feed_reads_a_hub_on_10_as_board_0a(db, league, monkeypatch):
+    """#389: the raw "10" took member 16's packets for the hub's."""
+    import backend.services.stats_service as stats_service
+
+    class Hub10:
+        def get(self, key, default=None):
+            return {"bbs_index": "10"} if key == "hub" else default
+
+    monkeypatch.setattr(stats_service, "get_config", lambda: Hub10())
+    now = utcnow()
+    _packet(db, league, "555B0A02.001", now - timedelta(minutes=1))
+    _packet(db, league, "555B100A.001", now - timedelta(minutes=2))
+    db.commit()
+    feed = StatsService(db).get_recent_activity(limit=5)
+    assert sorted(i["type"] for i in feed) == ["download", "upload"]
+    assert feed[0]["type"] == "download" and feed[1]["type"] == "upload"

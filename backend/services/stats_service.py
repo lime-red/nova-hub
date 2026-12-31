@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.clock import utcnow
 from backend.core.config import get_config
+from backend.services.providers.base import hub_hex
 from backend.models.database import Client, League, LeagueMembership, Packet, ProcessingRun, SequenceAlert
 
 
@@ -83,7 +84,7 @@ class StatsService:
         by_station = {}
         for m in sorted(members, key=lambda m: m.id, reverse=True):
             by_station[(m.league_id, m.bbs_index)] = m.client_id    # the oldest row wins
-        hub = get_config().hub.bbs_index.upper()
+        hub = hub_hex(get_config())  # bbs_index is decimal, packet names hex (#389)
 
         activity = []
         for packet in packets:

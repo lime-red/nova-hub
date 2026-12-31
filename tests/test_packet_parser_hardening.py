@@ -111,3 +111,21 @@ def test_a_member_cannot_send_records_in_another_boards_name(db, league):  # noq
 
     store(db, league, "attacks_901b0201.001", "901b0201.001", at=t("02:54"))
     assert db.query(AttackSighting).count() == 3
+
+
+@pytest.mark.parametrize("hub, source, believed", [("01", "01", True), ("10", "0A", True),
+                                                   ("10", "10", False), ("10", "01", False)])
+def test_the_hubs_packets_are_known_by_its_index_in_hex(monkeypatch, hub, source, believed):
+    """#388: a hub on 10 writes "0A"; the raw "10" trusted member 16 instead."""
+    import importlib
+    import types
+
+    from backend.services import attack_trace
+    config = importlib.import_module("backend.core.config")
+
+    class Config:
+        def get(self, key, default=None):
+            return {"bbs_index": hub} if key == "hub" else default
+
+    monkeypatch.setattr(config, "get_config", lambda: Config())
+    assert attack_trace.from_hub(types.SimpleNamespace(source_bbs_index=source)) is believed

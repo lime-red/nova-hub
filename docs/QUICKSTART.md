@@ -4,7 +4,7 @@ Get Nova Hub running in 5 minutes.
 
 ## Prerequisites
 
-- Python 3.12+
+- Python 3.14 (pinned in `.python-version`; `uv sync` fetches it)
 - `uv` or `pip`
 - SQLite3
 

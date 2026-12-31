@@ -4,7 +4,7 @@ Complete setup instructions for deploying Nova Hub.
 
 ## Prerequisites
 
-- Python 3.12 or higher
+- Python 3.14 (pinned in `.python-version`; `uv sync` fetches it)
 - `uv` package manager (recommended) or `pip`
 - SQLite3 (for database)
 - Linux/Unix environment (for Dosemu integration)

@@ -143,10 +143,10 @@
         become: true
         become_user: "{{ nova_hub_user }}"
 
-      # ── Python 3.13 via uv (works on Debian without PPAs) ──────
-      - name: Install Python 3.13 via uv
+      # ── Python 3.14 via uv (works on Debian without PPAs) ──────
+      - name: Install Python 3.14 via uv
         ansible.builtin.shell:
-            cmd: /home/{{ nova_hub_user }}/.local/bin/uv python install 3.13
+            cmd: /home/{{ nova_hub_user }}/.local/bin/uv python install 3.14
         become: true
         become_user: "{{ nova_hub_user }}"
         register: python_install
@@ -321,7 +321,7 @@
       # pytest out; requirements.txt is only the lock's export now.
       - name: Sync the venv from uv.lock
         ansible.builtin.command:
-            cmd: /home/{{ nova_hub_user }}/.local/bin/uv sync --frozen --no-dev --python 3.13
+            cmd: /home/{{ nova_hub_user }}/.local/bin/uv sync --frozen --no-dev
             chdir: "{{ nova_hub_dir }}"
         become: true
         become_user: "{{ nova_hub_user }}"

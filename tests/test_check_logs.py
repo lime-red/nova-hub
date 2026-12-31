@@ -21,17 +21,20 @@ def _run(*args, env=None):
 
 @pytest.fixture
 def journal(tmp_path):
-    """A journalctl on PATH that records its arguments and prints $FAKE_LOG;
-    it fails when $FAKE_FAIL is set, and warns on stderr (exit 0) when
-    $FAKE_WARN is."""
+    """A journalctl on PATH that prints $FAKE_LOG, or with `-p err` the lines
+    journald would hold at err or worse, $FAKE_ERR_LOG (#323). It records the
+    full read's arguments, fails when $FAKE_FAIL is set, and warns on stderr
+    (exit 0) when $FAKE_WARN is."""
     args = tmp_path / "args"
     fake = tmp_path / "journalctl"
     fake.write_text("#!/bin/sh\n"
-                    f'printf "%s\\n" "$@" > {args}\n'
+                    'case " $* " in *" -p err "*) prio=1 ;; *) prio= ;; esac\n'
+                    f'[ -n "$prio" ] || printf "%s\\n" "$@" > {args}\n'
                     '[ -z "${FAKE_FAIL:-}" ] || { echo "no access" >&2; exit 1; }\n'
                     '[ -z "${FAKE_WARN:-}" ] || echo "Hint: You are currently not seeing '
                     'messages from other users and the system." >&2\n'
-                    'printf "%b" "${FAKE_LOG:-}"\n')
+                    'if [ -n "$prio" ]; then printf "%b" "${FAKE_ERR_LOG:--- No entries --\\n}"; '
+                    'else printf "%b" "${FAKE_LOG:-}"; fi\n')
     fake.chmod(0o755)
 
     def run(*argv, **env):
@@ -133,3 +136,24 @@ def test_the_documented_check_puts_no_pattern_on_the_ssh_command_line():
     for line in ssh_lines:
         assert not any(word in line for word in PATTERN_WORDS), line
         assert "< deploy/check-logs.sh" in line, line
+
+
+def test_a_line_journald_holds_at_err_counts_whatever_its_words(journal):
+    """#323: the hub marks its errors' priority, so no words are needed."""
+    log = "INFO started\\nsomething broke, quietly\\nINFO after\\n"
+    result, _ = journal(FAKE_LOG=log, FAKE_ERR_LOG="something broke, quietly\\n")
+    assert result.returncode == 1
+    assert "1 error line(s)" in result.stdout
+    assert "something broke, quietly" in result.stdout
+
+
+def test_a_line_found_both_ways_counts_once_in_order(journal):
+    log = "| ERROR | first\\nok\\nTraceback (most recent call last):\\n"
+    result, _ = journal(FAKE_LOG=log, FAKE_ERR_LOG="| ERROR | first\\n")
+    assert "2 error line(s)" in result.stdout
+    assert result.stdout.index("first") < result.stdout.index("Traceback")
+
+
+def test_no_entries_is_not_an_error_line(journal):
+    result, _ = journal(FAKE_LOG="-- No entries --\\n")
+    assert result.returncode == 0, result.stdout

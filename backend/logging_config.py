@@ -1,5 +1,6 @@
 # backend/logging_config.py - Loguru logging configuration
 
+import logging
 import os
 import sys
 from contextvars import ContextVar
@@ -16,6 +17,64 @@ def _patcher(record):
         record["extra"]["context"] = "system"
     if "user" not in record["extra"]:
         record["extra"]["user"] = current_request_user.get()
+
+
+# syslog priorities, by level name (loguru's and the logging module's). journald
+# reads a "<N>" at the start of a stdout or stderr line as the line's priority
+# (SyslogLevelPrefix=, on by default) and strips it, so `journalctl -p err`
+# finds errors without matching any text (#323).
+_PRIORITY = {"TRACE": 7, "DEBUG": 7, "INFO": 6, "SUCCESS": 5, "WARNING": 4,
+             "ERROR": 3, "CRITICAL": 2}
+
+
+def to_journal(stream) -> bool:
+    """Whether `stream` is journald's own stream: systemd sets JOURNAL_STREAM
+    to "<dev>:<inode>" of the stream it connected. A redirect or a terminal
+    doesn't match, so nothing else sees a "<3>"."""
+    want = os.environ.get("JOURNAL_STREAM", "")
+    try:
+        st = os.fstat(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        return False
+    return want == f"{st.st_dev}:{st.st_ino}"
+
+
+def prefixed(text: str, level: str) -> str:
+    """`text` with its priority on every line: journald stores each line as an
+    entry of its own, so a traceback's lines would otherwise read as info."""
+    prefix = f"<{_PRIORITY.get(level, 6)}>"
+    return "".join(prefix + line for line in text.splitlines(keepends=True))
+
+
+def _journal_sink(stream):
+    def sink(message):
+        stream.write(prefixed(str(message), message.record["level"].name))
+        stream.flush()
+    return sink
+
+
+class _PriorityFormatter(logging.Formatter):
+    """Wraps a handler's formatter (uvicorn's own), adding the prefix."""
+
+    def __init__(self, inner: logging.Formatter):
+        super().__init__()
+        self.inner = inner
+
+    def format(self, record):
+        return prefixed(self.inner.format(record), record.levelname)
+
+
+def _prefix_stdlib_handlers():
+    """uvicorn writes through the logging module, with its own handlers, set
+    up before the app is imported: give those writing to the journal the
+    prefix too, so "ERROR: Exception in ASGI application" and its traceback
+    are errors to journald. Their text is unchanged."""
+    for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            stream = getattr(handler, "stream", None)
+            if (isinstance(handler, logging.StreamHandler) and to_journal(stream)
+                    and not isinstance(handler.formatter, _PriorityFormatter)):
+                handler.setFormatter(_PriorityFormatter(handler.formatter or logging.Formatter()))
 
 
 def configure_logging(log_level: str = "INFO"):
@@ -35,8 +94,10 @@ def configure_logging(log_level: str = "INFO"):
     # rather than a string, so every hub line reached OpenObserve as
     # ["27","91","51",...] and could not be searched as text. uvicorn's own
     # access lines, uncoloured, arrived as strings. NO_COLOR is honoured too.
+    # Under systemd each line also carries its syslog priority (#323).
+    journal = to_journal(sys.stdout)
     logger.add(
-        sys.stdout,
+        _journal_sink(sys.stdout) if journal else sys.stdout,
         format=(
             "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
             "<level>{level: <8}</level> | "
@@ -45,8 +106,9 @@ def configure_logging(log_level: str = "INFO"):
             "<level>{message}</level>"
         ),
         level=log_level,
-        colorize=None,
+        colorize=False if journal else None,
     )
+    _prefix_stdlib_handlers()
 
     # Configure patcher to add default context/user
     logger.configure(patcher=_patcher)

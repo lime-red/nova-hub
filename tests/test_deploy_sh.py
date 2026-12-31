@@ -350,3 +350,36 @@ def test_a_second_deploy_stops_while_one_is_running(hub, tmp_path):
         assert not (data / ".nova-hub-deploy-pending").exists()
         assert not list(data.glob("nova-hub.db.bak-deploy-*"))
     assert _deploy(hub)[0].returncode == 0
+
+
+# ── a venv with no interpreter (#390) ────────────────────────────────────
+
+def test_a_venv_with_no_interpreter_can_still_be_rebuilt(hub, tmp_path):
+    """#390: config.toml and the backup were read with .venv/bin/python, so a
+    rebuild cut short after uv removed it stopped every retry before uv."""
+    _push_branch_with_pin(hub, "3.14")
+    (hub.live / ".venv" / "bin" / "python").unlink()
+    result, calls = hub("--ref", "next", FAKE_PLAN=REBUILD, FAKE_PNPM="ok",
+                        NOVA_HUB_ALLOW_VENV_LOSSES="1")
+    assert "the venv has no working Python" in result.stdout, result.stdout
+    assert list((tmp_path / "nova-data").glob("nova-hub.db.bak-deploy-*"))
+    assert any(c.startswith("uv sync") for c in calls), calls
+
+
+def test_with_no_python_at_all_it_stops_before_anything_moves(hub, tmp_path):
+    _push_branch_with_pin(hub, "3.14")
+    (hub.live / ".venv" / "bin" / "python").unlink()
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    for tool in ("git", "sh", "flock", "date", "mktemp", "readlink", "cat", "grep", "sed",
+                 "awk", "ls", "rm", "mv", "cut", "tail", "head", "dirname", "basename",
+                 "tr", "wc", "du", "find", "printf", "sort", "mkdir"):
+        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True,
+                               text=True).stdout.strip()
+        if found.startswith("/"):
+            (bare / tool).symlink_to(found)
+    result, calls = hub("--ref", "next", FAKE_PLAN=IN_PLACE,
+                        PATH=f"{tmp_path / 'bin'}:{bare}")
+    assert result.returncode == 1
+    assert "STOP: no Python with tomllib and sqlite3" in result.stdout, result.stdout
+    assert not any(c.startswith("uv sync") for c in calls)

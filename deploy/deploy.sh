@@ -132,9 +132,35 @@ current_version() {
   .venv/bin/python -c "from backend.core.version import __version__; print(__version__)" 2>/dev/null || echo "unknown"
 }
 
+# The Python for the work before the venv is synced: reading config.toml and
+# backing up the database. The venv's, if it runs; else one uv knows (the
+# pinned one, from .python-version), else the host's. A venv whose rebuild
+# was cut short has no interpreter, and every retry used to stop here,
+# before uv could rebuild it (#390). Prints nothing if none has tomllib
+# and sqlite3.
+tool_python() {
+  for candidate in .venv/bin/python \
+      "$([ -n "$UV" ] && "$UV" python find 2>/dev/null || true)" \
+      "$(command -v python3 || true)"; do
+    [ -n "$candidate" ] || continue
+    if "$candidate" -c "import sqlite3, tomllib" > /dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 0
+}
+PY=$(tool_python)
+if [ -z "$PY" ]; then
+  echo "STOP: no Python with tomllib and sqlite3 here: not the venv's, not uv's, not python3."
+  echo "Nothing has changed."
+  exit 1
+fi
+[ "$PY" = .venv/bin/python ] || echo "the venv has no working Python: using $PY until it is synced"
+
 # The database is wherever config.toml says, not assumed.
 database_path() {
-  .venv/bin/python - <<'EOF'
+  "$PY" - <<'EOF'
 import tomllib
 from pathlib import Path
 with open("config.toml", "rb") as f:
@@ -146,7 +172,7 @@ EOF
 # sqlite3's own backup and integrity check, through Python: the sqlite3 CLI is
 # not on every host.
 db_backup() {
-  .venv/bin/python -c "
+  "$PY" -c "
 import sqlite3, sys
 src, dst = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
 with dst:
@@ -154,7 +180,7 @@ with dst:
 " "$1" "$2"
 }
 db_integrity() {
-  .venv/bin/python -c "
+  "$PY" -c "
 import sqlite3, sys
 print(sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True).execute('pragma integrity_check').fetchone()[0])
 " "$1"

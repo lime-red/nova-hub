@@ -66,8 +66,14 @@ def _window_from(phase: int, modulus: int) -> date:
     return start
 
 
-def _emissions(pristine, league_id, node, start, days, tag):
-    """Play `days` game days from `start`. Returns a list of packets per day."""
+def _emissions(pristine, league_id, node, start, days, tag, maintained=False):
+    """Play `days` game days from `start`. Returns a list of packets per day.
+
+    With `maintained`, each day's run must reach daily maintenance (retried once
+    by node_rig.maintain, else the test fails), so a dud run on a day meant to
+    be silent can't pass for a silent day (#321). BRE only: the markers in
+    node_rig.MAINTAINED were read from BRE transcripts, not FE's.
+    """
     league = LEAGUES[league_id]
     pristine(league_id)
     prefix = f"{league.league_id}{node.index:02x}01.".lower()
@@ -75,8 +81,11 @@ def _emissions(pristine, league_id, node, start, days, tag):
     out = []
     for n in range(days):
         day = start + timedelta(days=n)
-        node_rig.run(league, node, "PLANETARY", tag=f"{tag}{n}",
-                     date=day.strftime("%Y%m%d"))
+        if maintained:
+            node_rig.maintain(league, node, tag=f"{tag}{n}", date=day.strftime("%Y%m%d"))
+        else:
+            node_rig.run(league, node, "PLANETARY", tag=f"{tag}{n}",
+                         date=day.strftime("%Y%m%d"))
         out.append([
             name for name, _ in node_rig.take_outbound(league, node)
             if name.lower().startswith(prefix)
@@ -108,7 +117,8 @@ async def test_bre_emits_on_a_five_day_series_and_every_saturday(pristine):
     start = _window_from(phase=1, modulus=35)
     predicted = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1]
 
-    per_day = _emissions(pristine, "900B", NODE02, start, len(predicted), "es")
+    per_day = _emissions(pristine, "900B", NODE02, start, len(predicted), "es",
+                         maintained=True)
 
     assert [len(d) for d in per_day] == predicted, (
         "BRE's emission schedule is not (ordinal mod 5 == 1) or Saturday:\n"
@@ -164,7 +174,8 @@ async def test_the_two_games_do_not_share_a_schedule(pristine):
     start = _window_from(phase=1, modulus=35)
     days = 12
 
-    bre = [len(d) for d in _emissions(pristine, "900B", NODE02, start, days, "cb")]
+    bre = [len(d) for d in _emissions(pristine, "900B", NODE02, start, days, "cb",
+                                      maintained=True)]
     fe = [len(d) for d in _emissions(pristine, "900F", NODE02, start, days, "cf")]
 
     assert bre != fe, (

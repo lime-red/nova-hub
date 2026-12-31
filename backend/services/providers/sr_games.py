@@ -80,7 +80,10 @@ class SRGamesProvider(GameProvider):
             # Step 1: Copy packets from hub inbound to game inbound (case-insensitive)
             # Remember what we handed the game, so step 6 can tell whether it took it.
             delivered = []
-            handed = []      # (packet, its game inbound path, its bytes): #402
+            # #402: each path in the game's inbound -> (the row its bytes are,
+            # the bytes). Two uploads under one name leave one file, so it goes
+            # with the row whose checksum it matches, the newest if several.
+            handed = {}
             for packet in packets:
                 src = _find(hub_inbound_dir, packet.filename)
 
@@ -89,9 +92,14 @@ class SRGamesProvider(GameProvider):
                     shutil.copy2(src, dst)
                     delivered.append(dst)
                     try:
-                        handed.append((packet, dst, src.read_bytes()))
+                        data = dst.read_bytes()
                     except OSError:
-                        pass
+                        data = None
+                    if data is not None and (not packet.checksum
+                                             or hashlib.sha256(data).hexdigest() == packet.checksum):
+                        previous = handed.get(dst)
+                        if previous is None or (packet.id or 0) > (previous[0].id or 0):
+                            handed[dst] = (packet, data)
                     logger.debug(f"Copied: {src.name} -> {dst}")
                 else:
                     logger.warning(f"Source file not found in hub inbound: {packet.filename}")
@@ -105,6 +113,14 @@ class SRGamesProvider(GameProvider):
                     f"Dosemu error: {dosemu_result.get('error', 'Unknown')}"
                 )
                 return dosemu_result
+
+            # What the game read and threw away as a duplicate (#402), marked
+            # before step 3 commits processed_at, so the two are saved together
+            # and nothing after can lose the mark. A file still in the game's
+            # inbound was never read: step 6 reports it.
+            self._find_ignored(league, run_id, dosemu_result.get("output") or "",
+                               [(p, data) for path, (p, data) in handed.items()
+                                if not path.exists()])
 
             # Step 3: Mark packets as processed and archive (case-insensitive)
             hub_processed_dir = Path(data_dir) / "packets" / "processed"
@@ -167,9 +183,6 @@ class SRGamesProvider(GameProvider):
                 )
             service._unconsumed_count += len(unconsumed)
 
-            # Step 7: what the game read and threw away as a duplicate (#402).
-            self._find_ignored(league, run_id, dosemu_result.get("output") or "",
-                               [(p, data) for p, path, data in handed if not path.exists()])
 
             return dosemu_result
 
@@ -196,8 +209,8 @@ class SRGamesProvider(GameProvider):
                 + (", ".join(f"{r['type']} {r['src']}->{r['dst']}" for r in i.records) or "nothing"))
         for node in sorted(unaccounted):
             logger.warning(f"{league.full_id}: the hub's game ignored a file from node {node} "
-                           f"as a duplicate (run {run_id}), and none of the files it was "
-                           f"given is left over to say which")
+                           f"as a duplicate (run {run_id}), and the files it was given don't "
+                           f"say which: none, or more than one, is missing from its transcript")
 
     @staticmethod
     def _report_listing_command(

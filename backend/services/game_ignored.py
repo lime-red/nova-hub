@@ -22,8 +22,8 @@ file ignored, that file is the ignored one. Its "duplicate of" is the file from
 the same run that the game did read with the same header, if there is one;
 otherwise it repeated a file from an earlier run.
 
-Nothing here guesses: a node the transcript says had a file ignored, where no
-file is left over, is logged and nothing is marked.
+Nothing here guesses: for a node the transcript says had a file ignored,
+unless exactly one file is left over, nothing is marked and it is logged.
 """
 import json
 import re
@@ -79,7 +79,9 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
     nodes = ignoring_nodes(transcript)
     if not nodes:
         return [], set()
-    read = {(r["src"], r["dst"], r["size_before"], r["size_after"])
+    # Type too: Dummy Data and Recon Request are both 2 bytes on the same
+    # route, and only the name tells them apart.
+    read = {(_name(r["type"]), r["src"], r["dst"], r["size_before"], r["size_after"])
             for r in parse((transcript or "").encode("utf-8", errors="replace"))[0]
             if r.get("kind") == "item" and r.get("direction") == "in"}
     parsed: Dict[int, List[bre_packet.Record]] = {}
@@ -88,14 +90,18 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
             parsed[i] = _records(data, game_letter)
         except bre_packet.PacketFormatError:
             continue          # not a file this can read; never marked
-    was_read = {i: all((r.src, r.dst, r.packed, len(r.data)) in read for r in recs)
+    was_read = {i: all((_name(r.name), r.src, r.dst, r.packed, len(r.data)) in read
+                       for r in recs)
                 for i, recs in parsed.items()}
     out, unaccounted = [], set()
     for node in sorted(nodes):
         mine = [i for i, (p, _) in enumerate(handed)
                 if i in parsed and _node(p.source_bbs_index) == node]
         left = [i for i in mine if not was_read[i]]
-        if not left:
+        # Exactly one, or nothing is marked: a repaint can cut a record line
+        # from a file the game did read, and the transcript doesn't say how
+        # many files it skipped.
+        if len(left) != 1:
             unaccounted.add(node)
             continue
         for i in left:
@@ -106,6 +112,10 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
                         None)
             out.append(Ignored(packet, twin, summary(parsed[i])))
     return out, unaccounted
+
+
+def _name(text: str) -> str:
+    return " ".join(str(text).split()).casefold()
 
 
 def _node(index: str) -> Optional[int]:

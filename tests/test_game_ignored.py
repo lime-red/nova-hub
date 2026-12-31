@@ -209,10 +209,11 @@ async def test_a_file_the_game_never_took_is_not_called_ignored(tmp_path, monkey
 
 # ── Member Status ─────────────────────────────────────────────────────────
 
-def _ignored_from_alpha(w, age=dt.timedelta(minutes=5), twin="555B0301.001"):
-    p = Packet(filename="555B0201.001", league_id=w.bre.id, source_bbs_index="02",
+def _ignored_from_alpha(w, age=dt.timedelta(minutes=5), twin="555B0301.001", board="02",
+                        uploaded_age=None):
+    p = Packet(filename=f"555B{board}01.001", league_id=w.bre.id, source_bbs_index=board,
                dest_bbs_index="01", sequence_number=1, file_size=1,
-               uploaded_at=utcnow() - age, processed_at=utcnow() - age,
+               uploaded_at=utcnow() - (uploaded_age or age), processed_at=utcnow() - age,
                game_ignored_run_id=9237, game_duplicate_of=twin,
                game_ignored_records=json.dumps([
                    {"type": "Recon Update", "src": 2, "dst": 1, "size": 1448},
@@ -286,3 +287,164 @@ def test_traffic_in_an_ignored_packet_stops_at_the_hub(db, league):
     db.commit()
     found = traffic_trace.journeys(traffic_trace.events(db, HUB, league_id=league.id))
     assert {j.stage for j in found} == {"ignored by the hub game"}
+
+
+# ── review round 1 ────────────────────────────────────────────────────────
+
+def test_a_sysop_sees_nothing_of_another_boards_ignored_packets(world):
+    """F1: which packets were ignored and what they held is packet-level."""
+    w = world
+    _healthy_game(w)
+    _ignored_from_alpha(w, board="03", twin="555B0201.009")
+    w.act_as("alice")
+    body = w.http.get(f"/management/api/v1/leagues/{w.bre.id}/member-status").text
+    rows = {r["bbs_name"]: r for r in json.loads(body)["rows"]}
+    assert rows["Bravo"]["restricted"] is True
+    assert rows["Bravo"]["game"]["ignored"] == []
+    assert rows["Bravo"]["state"] != "packet_ignored"
+    assert "555B0301.001" not in body and "555B0201.009" not in body and "Routing List" not in body
+    w.act_as("admin")
+    rows = {r["bbs_name"]: r for r in w.http.get(
+        f"/management/api/v1/leagues/{w.bre.id}/member-status").json()["rows"]}
+    assert rows["Bravo"]["game"]["ignored"][0]["filename"] == "555B0301.001"
+
+
+def test_a_repaint_that_cut_a_line_from_a_read_file_marks_nothing():
+    """F2: two files missing a line, one duplicate: don't guess which."""
+    cut = TRANSCRIPT.replace(line("Player List", 2, 1, 21), "")
+    ignored, unaccounted = game_ignored.find(cut, handed(), "B")
+    assert ignored == [] and unaccounted == {2}
+
+
+def test_records_of_the_same_size_are_told_apart_by_type():
+    """F3: a 2-byte Recon Request is not the 2-byte Dummy Data the game read."""
+    REQUEST = 0x01
+    assert bre_packet.RECORD_TYPES[REQUEST] == "Recon Request"
+    read = packet(OTHER, [(RECON, 2, 1, b"q2" * 22), (DUMMY, 2, 3, b"dd")])
+    lost = packet(SAME, [(RECON, 2, 1, b"q2" * 22), (REQUEST, 2, 3, b"dd")])
+    transcript = "\n".join(["Processing Incoming Data from Node 2",
+                            line("Recon Update", 2, 1, 44), line("Dummy Data", 2, 3, 2),
+                            "Processing Incoming Data from Node 2", "Duplicate File - Ignoring"])
+    ignored, _ = game_ignored.find(transcript, [(row("013B0201.004"), read),
+                                                (row("013B0201.005"), lost)], "B")
+    assert [i.packet.filename for i in ignored] == ["013B0201.005"]
+
+
+async def _run(tmp_path, monkeypatch, packets_and_files, consume=True, collect=None):
+    from backend.services.games import game_for_letter
+    from backend.services.league_games import GameInstall
+    from backend.services.processing_service import ProcessingService
+    import backend.services.providers.sr_games as sr_games
+
+    data = tmp_path / "data"
+    for sub in ("packets/inbound", "packets/outbound", "packets/processed"):
+        (data / sub).mkdir(parents=True, exist_ok=True)
+    game = data / "dosemu" / "013" / "bre"
+    install = GameInstall(league_db_id=1, full_id="013B", game=game_for_letter("B"),
+                          folder=game, state="ready", enabled=True,
+                          inbound=game / "inbound", outbound=game / "outbound",
+                          timeout=60, dos_path="C:\\B013")
+    monkeypatch.setattr(sr_games, "league_game", lambda config, league: install)
+    for p, content in packets_and_files:
+        if content is not None:
+            (data / "packets" / "inbound" / p.filename).write_bytes(content)
+        p.dest_bbs_index = HUB
+
+    async def bre(_install):
+        if consume:
+            for f in (game / "inbound").iterdir():
+                f.unlink()
+        return {"status": "success", "output": TRANSCRIPT}
+
+    league = MagicMock(id=1, league_id="013", game_type="B", full_id="013B")
+    db = MagicMock()
+    service = ProcessingService(db, {"hub": {"bbs_index": "01"},
+                                     "server": {"data_dir": str(data)}})
+    service.dosemu_runner = MagicMock(run_game_process=bre)
+    service.ingest_processing_files = AsyncMock()
+    service.collect_outbound_packets = collect or AsyncMock()
+    result = await sr_games.SRGamesProvider().process_league(
+        service, league, [p for p, _ in packets_and_files], 77)
+    return result, db
+
+
+@pytest.mark.asyncio
+async def test_two_uploads_under_one_name_mark_only_the_one_the_game_had(tmp_path, monkeypatch):
+    """F4: the inbound file is the second upload; the first row isn't it."""
+    import hashlib
+    older, newer = row("013B0201.001"), row("013B0201.001")
+    older.id, newer.id = 1, 2
+    older.checksum = hashlib.sha256(b"an earlier upload").hexdigest()
+    newer.checksum = hashlib.sha256(SJ1_FIRST).hexdigest()
+    rest = [(row("013B0201.005"), SJ1_OLD), (row("013B0301.001"), SJ2_FIRST)]
+    await _run(tmp_path, monkeypatch, [(older, None), (newer, SJ1_FIRST)] + rest)
+    assert older.game_ignored_run_id is None and newer.game_ignored_run_id == 77
+
+
+@pytest.mark.asyncio
+async def test_the_mark_is_committed_with_processed_at(tmp_path, monkeypatch):
+    """F5: a failure after step 3 can't lose the mark."""
+    seen = {}
+
+    async def broken(*_a):
+        raise RuntimeError("outbound collection failed")
+
+    packets = handed()
+    result, db = await _run(tmp_path, monkeypatch, packets, collect=broken)
+    assert result["status"] == "error"
+    assert db.commit.called
+    assert packets[1][0].game_ignored_run_id == 77
+
+
+def test_an_ignored_replay_does_not_undo_an_accepted_copy(db, league):
+    """F6: the same attack accepted once, then replayed and thrown away."""
+    store(db, league, "attacks_901b0201.001", "901b0201.001", at=t("02:53"), taken=t("02:55"))
+    replay = store(db, league, "attacks_901b0201.001", "901b0201.002", at=t("03:53"),
+                   taken=t("03:55"))
+    replay.game_ignored_run_id = 1
+    db.commit()
+    journeys = attack_trace.journeys(db, HUB)
+    assert not any(j.attack_ignored for j in journeys)
+    assert "attack ignored by the hub game" not in {j.stage for j in journeys}
+
+
+def test_an_ignored_leg_is_not_called_a_lost_relay(db, league):
+    """F7: no relay because the game threw the attack away, not because the
+    hub no longer holds it."""
+    old = utcnow() - attack_trace.RELAY_WINDOW - dt.timedelta(hours=1)
+    def journey(ignored):
+        return attack_trace.Journey(attack_id="x", league_id=league.id, from_planet=2,
+                                    to_planet=3, attacker="A", target="B", attack_type=None,
+                                    launched=None, resolved=None, attack_at_hub=old,
+                                    attack_ignored=ignored)
+    lost, plain = journey(True), journey(False)
+    attack_trace._unheld(db, [lost, plain], 1)
+    assert plain.unheld_relay_to == 3           # the heuristic still works
+    assert lost.unheld_relay_to is None and lost.stage == "attack ignored by the hub game"
+
+
+def test_an_ignored_send_takes_no_result():
+    """F8: two sends on one chain, the second thrown away: the result is the first's."""
+    def event(key, role, ignored=False, at=0):
+        e = traffic_trace.Event(key=key, league_id=1, record_type=1, kind="Bombing Op",
+                                from_planet=2, to_planet=3, chain="c", role=role,
+                                at_hub=t("01:00") + dt.timedelta(minutes=at))
+        e.ignored = ignored
+        return e
+    first = event("a", bre_packet.SEND, at=0)
+    second = event("b", bre_packet.SEND, ignored=True, at=1)
+    result = event("r", bre_packet.RESULT, at=2)
+    js = traffic_trace._pairs([first, second, result])
+    by_key = {j.events[0].key: j for j in js}
+    assert [e.key for e in by_key["a"].events] == ["a", "r"]
+    assert by_key["b"].stage == "ignored by the hub game"
+
+
+def test_the_window_runs_from_the_ignore_not_the_upload(world):
+    """F9: a packet that waited days for its game, then was ignored today."""
+    w = world
+    from tests.test_league_status import _poll
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _ignored_from_alpha(w, uploaded_age=game_status.IGNORED_WINDOW + dt.timedelta(days=1))
+    assert _status(w).state == "packet_ignored"

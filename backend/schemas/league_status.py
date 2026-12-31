@@ -1,5 +1,6 @@
 """League Status: each BBS's polls, queue and the hub game's view, per league"""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -119,6 +120,11 @@ class LeagueStatusRow(BaseModel):
     @classmethod
     def of(cls, s: "game_status.LeagueStatus", restricted: bool = False) -> "LeagueStatusRow":
         g = s.game
+        if restricted and g is not None and g.ignored:
+            # Which packets the hub's game ignored, and what they held, are
+            # packet-level: admin and owner only, like the packets (#402).
+            g = replace(g, ignored=[])
+            s = replace(s, game=g)
         row = cls(
             league_id=s.league.id,
             full_id=f"{s.league.league_id}{s.league.game_type}",

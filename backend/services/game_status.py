@@ -621,15 +621,16 @@ def hub_ib_stated(db: Session, league: League, hub: str, data_dir: Optional[Path
 def _ignored(db: Session, league_ids: List[int], now: dt.datetime
              ) -> Dict[Tuple[int, str], List[IgnoredPacket]]:
     """(league id, board) -> its packets the hub's game ignored lately, newest
-    first. One read for every row: few packets are ever marked."""
+    ignore first, timed from the run that ignored them (a packet can wait days
+    for its game). One read for every row: few packets are ever marked."""
     from backend.services.game_ignored import records_of
     out: Dict[Tuple[int, str], List[IgnoredPacket]] = {}
     if not league_ids:
         return out
     rows = (db.query(Packet)
             .filter(Packet.league_id.in_(league_ids), Packet.game_ignored_run_id != None,
-                    Packet.uploaded_at >= now - IGNORED_WINDOW)
-            .order_by(Packet.id.desc()).all())
+                    Packet.processed_at >= now - IGNORED_WINDOW)
+            .order_by(Packet.processed_at.desc(), Packet.id.desc()).all())
     for p in rows:
         out.setdefault((p.league_id, p.source_bbs_index), []).append(IgnoredPacket(
             p.filename, p.uploaded_at, p.processed_at, p.game_ignored_run_id,

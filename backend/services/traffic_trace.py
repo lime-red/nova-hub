@@ -189,7 +189,6 @@ def events(db: Session, hub_index: str, league_id: Optional[int] = None,
         ignored = ignored_by_hub(p, dest, hub)
         if ignored:
             taken = None
-            e.ignored = True
         at_hub = (p.processed_at or p.uploaded_at) if source == hub else p.uploaded_at
         e.hops.append(Hop(False, p.id, p.filename, source, dest, at_hub, taken, ignored))
         e.at_hub = _earliest(e.at_hub, at_hub)
@@ -199,6 +198,9 @@ def events(db: Session, hub_index: str, league_id: Optional[int] = None,
     out = list(by_key.values())
     for e in out:
         e.hops.sort(key=lambda h: h.at_hub or datetime.min)
+        # Ignored only if every copy the hub holds was: a replay the game threw
+        # away doesn't undo an accepted copy.
+        e.ignored = bool(e.hops) and all(h.ignored for h in e.hops)
     _name_recipients(db, out)
     out.sort(key=lambda e: e.at_hub or datetime.min)
     return out
@@ -232,7 +234,10 @@ def _pairs(group: List[Event]) -> List[Journey]:
     for e in group:
         if e.role == bre_packet.SEND:
             j = Journey([e], expects_result=True)
-            open_sends.append(j)
+            # A send the hub's game threw away never ran, so no result is its
+            # (#402); it still shows as a journey of its own.
+            if not e.ignored:
+                open_sends.append(j)
             out.append(j)
         elif e.role == bre_packet.RESULT:
             first = e.hops[0].packet_id if e.hops else None

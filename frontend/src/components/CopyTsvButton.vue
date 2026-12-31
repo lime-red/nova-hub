@@ -14,9 +14,11 @@ function cell(td: Element): string {
 function tsv(root: HTMLElement): string {
   const table = root.tagName === 'TABLE' ? root : root.querySelector('table')
   if (!table) return ''
-  return Array.from(table.querySelectorAll('tr'))
-    .filter(tr => (tr as HTMLElement).offsetParent !== null)
-    .map(tr => Array.from(tr.querySelectorAll('th, td')).map(cell).join('\t'))
+  // The table's own rows and each row's own cells: a table nested in a cell
+  // (an ignored packet's records, #402) stays inside that cell's text.
+  return Array.from((table as HTMLTableElement).rows)
+    .filter(tr => tr.offsetParent !== null)
+    .map(tr => Array.from(tr.cells).map(cell).join('\t'))
     .join('\n')
 }
 

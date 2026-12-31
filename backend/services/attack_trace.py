@@ -718,6 +718,10 @@ def _unheld(db: Session, out: List["Journey"], hub: Optional[int]) -> None:
     for j in out:
         if j.result_delivered:
             continue
+        # The hub's game threw the leg away (#402): that, not a lost relay, is
+        # why there is none.
+        if j.result_ignored or (j.attack_ignored and not j.result_at_hub):
+            continue
         if j.result_at_hub:
             since, to = j.result_at_hub, j.from_planet
         elif j.to_planet == hub and j.attack_delivered:
@@ -814,14 +818,12 @@ def journeys(db: Session, hub_index: str, league_id: Optional[int] = None,
         if s.is_result:
             j.resolved = _earliest(j.resolved, s.stamp)
             j.result_at_hub = _earliest(j.result_at_hub, at_hub)
-            j.result_ignored = j.result_ignored or ignored
             if dest == s.from_planet and taken:
                 j.result_delivered = _earliest(j.result_delivered, taken)
         else:
             j.launched = j.launched or s.stamp
             j.attack_type = j.attack_type or s.attack_type
             j.attack_at_hub = _earliest(j.attack_at_hub, at_hub)
-            j.attack_ignored = j.attack_ignored or ignored
             if dest == s.to_planet and taken:
                 j.attack_delivered = _earliest(j.attack_delivered, taken)
 
@@ -835,6 +837,11 @@ def journeys(db: Session, hub_index: str, league_id: Optional[int] = None,
     clocks = _clock_observations(db, {j.league_id for j in timed}, hub) if timed else {}
     for j in out:
         j.hops.sort(key=lambda h: (h.at_hub or datetime.min, h.is_result))
+        # A leg is ignored only if every copy of it the hub holds was: a replay
+        # the game threw away doesn't undo an accepted copy, or its relay.
+        for result, attr in ((False, "attack_ignored"), (True, "result_ignored")):
+            hops = [h for h in j.hops if h.is_result == result]
+            setattr(j, attr, bool(hops) and all(h.ignored for h in hops))
         when = j.attack_at_hub or j.launched
         if when and j.game_type in ("B", "F"):
             j.attacker_clock = _clock_at(clocks.get((j.league_id, j.from_planet)), when)

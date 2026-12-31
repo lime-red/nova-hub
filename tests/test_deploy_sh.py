@@ -186,7 +186,7 @@ def test_here_stops_when_uv_cannot_plan(hub, tmp_path):
 # ── a deploy that stops partway (#381, #382) ─────────────────────────────
 
 def _deploy(hub, **env):
-    return hub("--ref", "next", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok", **env)
+    return hub("--ref", "next", **{"FAKE_PLAN": IN_PLACE, "FAKE_PNPM": "ok", **env})
 
 
 def test_a_failed_validation_stops_the_deploy(hub):
@@ -221,3 +221,44 @@ def test_a_deploy_that_stopped_partway_runs_again_at_the_same_commit(hub):
     result, _ = _deploy(hub)
     assert result.returncode == 0
     assert "Already at next. Nothing to do." in result.stdout
+
+
+def test_a_failed_rollback_to_a_deployed_commit_is_not_taken_as_done(hub):
+    """F1 on #387: next deployed, main failed, the way back to next failed
+    after its checkout: the old record of next must not make the next try a
+    no-op."""
+    _push_branch_with_pin(hub, "3.14")
+    assert _deploy(hub)[0].returncode == 0
+    assert hub("--ref", "main", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok",
+               FAKE_VALIDATE="bad")[0].returncode == 1
+    assert _deploy(hub, FAKE_PNPM="bad")[0].returncode == 1
+    assert not (hub.home / "deploy-deployed-commit.txt").exists()
+
+    result, _ = _deploy(hub)
+    assert "Nothing to do" not in result.stdout
+    assert "Deployed next" in result.stdout
+
+
+def test_retries_keep_the_backup_from_before_the_first_attempt(hub, tmp_path):
+    """F2 on #387: a retry's own backup would be of a database the failed
+    attempt may have migrated, and enough retries pruned the first one."""
+    data = tmp_path / "nova-data"
+    stamps = []
+    _push_branch_with_pin(hub, "3.14")
+    for _ in range(4):
+        result, _ = _deploy(hub, FAKE_VALIDATE="bad")
+        assert result.returncode == 1
+        stamps.append(sorted(p.name for p in data.glob("nova-hub.db.bak-deploy-*")))
+    assert all(s == stamps[0] for s in stamps) and len(stamps[0]) == 1
+    first = stamps[0][0]
+    assert "keeping its backup" in result.stdout
+
+    result, _ = _deploy(hub)
+    assert result.returncode == 0
+    assert f"restore {data / first}" in result.stdout
+    assert not (data / ".nova-hub-deploy-pending").exists()
+    # The next deploy takes a backup of its own.
+    _git(hub.live, "fetch", "-q", "origin")
+    result, _ = hub("--ref", "main", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok")
+    assert result.returncode == 0, result.stdout
+    assert "keeping its backup" not in result.stdout

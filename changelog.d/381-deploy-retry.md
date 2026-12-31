@@ -8,3 +8,7 @@
   records the commit only once every step has passed
   (`~/deploy-deployed-commit.txt`), and a rerun at a checked-out but unfinished
   target does every step again, keeping the rollback commit it had.
+- **Retrying a deploy keeps the database backup from before the first
+  attempt** (#381). Every attempt until one finishes reuses that backup and
+  rollback commit, so none takes a copy of a database the failed attempt
+  already migrated, and pruning never removes it.

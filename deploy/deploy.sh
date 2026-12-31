@@ -41,6 +41,11 @@ ROLLBACK_FILE=$HOME/deploy-rollback-commit.txt
 # The commit the last pinned deploy finished, every step through validation.
 # The checkout comes early, so HEAD alone says only that one started (#381).
 DEPLOYED_FILE=$HOME/deploy-deployed-commit.txt
+# A deploy that has taken its database backup but not finished leaves the
+# backup's stamp here. Every attempt until one finishes keeps that backup, and
+# the rollback commit recorded with it: a second backup would be of a database
+# the first attempt may already have migrated (#381).
+PENDING_FILE=$DATA/.nova-hub-deploy-pending
 # How many of this script's own database backups to keep. The newest is the one
 # a rollback would use; the rest are there for the case where a fault is noticed
 # a deploy or two late.
@@ -332,15 +337,34 @@ fi
 
 echo
 echo "=== database backup before anything moves ==="
-db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
-ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
-if [ "$MODE" != here ] && [ "$RESUMING" = yes ]; then
-  # HEAD is the target already: the commit to go back to is the one the
-  # unfinished deploy recorded.
-  echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
-elif [ "$MODE" != here ]; then
-  git rev-parse HEAD > "$ROLLBACK_FILE"
-  echo "rollback commit recorded: $(git rev-parse --short HEAD)"
+PENDING_STAMP=
+if [ -f "$PENDING_FILE" ]; then
+  PENDING_STAMP=$(head -n 1 "$PENDING_FILE")
+  case "$PENDING_STAMP" in
+    [0-9]*-[0-9]*) ;;
+    *) PENDING_STAMP= ;;
+  esac
+fi
+if [ -n "$PENDING_STAMP" ] && [ -f "$DATA/nova-hub.db.bak-deploy-$PENDING_STAMP" ]; then
+  STAMP=$PENDING_STAMP
+  echo "an earlier deploy didn't finish: keeping its backup, from before it moved anything"
+  ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
+  if [ "$MODE" != here ]; then
+    echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
+  fi
+else
+  db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
+  ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
+  if [ "$MODE" != here ] && [ "$RESUMING" = yes ]; then
+    # HEAD is the target already, from a deploy that stopped before this
+    # record existed: the commit to go back to is the one it recorded.
+    echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
+  elif [ "$MODE" != here ]; then
+    git rev-parse HEAD > "$ROLLBACK_FILE"
+    echo "rollback commit recorded: $(git rev-parse --short HEAD)"
+  fi
+  printf '%s\n' "$STAMP" > "$PENDING_FILE.tmp"
+  mv "$PENDING_FILE.tmp" "$PENDING_FILE"
 fi
 
 echo
@@ -349,7 +373,10 @@ echo "=== prune old deploy backups (keeping $KEEP_BACKUPS) ==="
 # grows with no ceiling. Only backups this script made are eligible: the
 # bak-deploy- prefix is the whole policy, so a backup an operator took by hand
 # under any other name is never touched.
-ls -1t "$DATA"/nova-hub.db.bak-deploy-* 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r old_backup; do
+# The backup this deploy will name for a rollback is kept whatever its age.
+ls -1t "$DATA"/nova-hub.db.bak-deploy-* 2>/dev/null \
+  | grep -vxF "$DATA/nova-hub.db.bak-deploy-$STAMP" \
+  | tail -n +"$KEEP_BACKUPS" | while read -r old_backup; do
   echo "removing $(basename "$old_backup") ($(du -h "$old_backup" | cut -f1))"
   rm -f "$old_backup"
 done
@@ -358,6 +385,9 @@ echo "kept:"
 [ -n "$KEPT" ] && echo "$KEPT" || echo "  (none)"
 
 if [ "$MODE" != here ]; then
+  # From here the live tree changes: no earlier deploy is finished any more,
+  # even one of this same commit (#381).
+  rm -f "$DEPLOYED_FILE"
   echo
   echo "=== check out $TARGET ==="
   # Detached on purpose. config.toml and frontend/dist are gitignored, so neither
@@ -445,13 +475,16 @@ if [ "$MODE" = here ]; then
   else
     echo "No user unit for nova-hub here: restart the hub yourself."
   fi
+  rm -f "$PENDING_FILE"
   exit 0
 fi
 
 # Only now is this commit deployed; a rerun of the same target that stopped
 # anywhere above does every step again (#381). Temp file and rename, so a
 # half-written record can't name a commit.
-printf '%s\n' "$TARGET_COMMIT" > "$DEPLOYED_FILE.tmp" && mv "$DEPLOYED_FILE.tmp" "$DEPLOYED_FILE"
+printf '%s\n' "$TARGET_COMMIT" > "$DEPLOYED_FILE.tmp"
+mv "$DEPLOYED_FILE.tmp" "$DEPLOYED_FILE"
+rm -f "$PENDING_FILE"
 
 echo
 echo "======================================================================"

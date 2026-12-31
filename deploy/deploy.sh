@@ -38,6 +38,9 @@ LIVE=${NOVA_HUB_DIR:-$HOME/nova-hub}
 DATA=${NOVA_HUB_DATA:-$HOME/nova-data}
 STAMP=$(date +%Y%m%d-%H%M%S)
 ROLLBACK_FILE=$HOME/deploy-rollback-commit.txt
+# The commit the last pinned deploy finished, every step through validation.
+# The checkout comes early, so HEAD alone says only that one started (#381).
+DEPLOYED_FILE=$HOME/deploy-deployed-commit.txt
 # How many of this script's own database backups to keep. The newest is the one
 # a rollback would use; the rest are there for the case where a fault is noticed
 # a deploy or two late.
@@ -75,6 +78,7 @@ step() {
 }
 
 MODE=show
+RESUMING=no
 TARGET=
 case "$1" in
   "") ;;
@@ -214,10 +218,18 @@ if [ "$MODE" != here ]; then
       || { echo "STOP: no branch or commit '$TARGET' on origin"; exit 1; }
   fi
 
+  RESUMING=no
   if [ "$TARGET_COMMIT" = "$(git rev-parse HEAD)" ]; then
+    if [ "$(cat "$DEPLOYED_FILE" 2>/dev/null)" = "$TARGET_COMMIT" ]; then
+      echo
+      echo "Already at $TARGET. Nothing to do."
+      exit 0
+    fi
+    # Checked out, but no deploy of it finished: the venv, frontend,
+    # migrations or validation may be missing. Do them again (#381).
     echo
-    echo "Already at $TARGET. Nothing to do."
-    exit 0
+    echo "At $TARGET, but no deploy of it finished: running its steps again."
+    RESUMING=yes
   fi
 
   echo
@@ -322,7 +334,11 @@ echo
 echo "=== database backup before anything moves ==="
 db_backup "$DB" "$DATA/nova-hub.db.bak-deploy-$STAMP"
 ls -la "$DATA/nova-hub.db.bak-deploy-$STAMP"
-if [ "$MODE" != here ]; then
+if [ "$MODE" != here ] && [ "$RESUMING" = yes ]; then
+  # HEAD is the target already: the commit to go back to is the one the
+  # unfinished deploy recorded.
+  echo "rollback commit kept: $(cut -c1-7 "$ROLLBACK_FILE" 2>/dev/null || echo none)"
+elif [ "$MODE" != here ]; then
   git rev-parse HEAD > "$ROLLBACK_FILE"
   echo "rollback commit recorded: $(git rev-parse --short HEAD)"
 fi
@@ -416,7 +432,8 @@ fi
 
 echo
 echo "=== validate ==="
-.venv/bin/python run.py --validate 2>&1 | tail -10
+# step, not a pipe into tail: tail's status would hide a failed validation (#382).
+step .venv/bin/python run.py --validate
 
 if [ "$MODE" = here ]; then
   echo
@@ -430,6 +447,11 @@ if [ "$MODE" = here ]; then
   fi
   exit 0
 fi
+
+# Only now is this commit deployed; a rerun of the same target that stopped
+# anywhere above does every step again (#381). Temp file and rename, so a
+# half-written record can't name a commit.
+printf '%s\n' "$TARGET_COMMIT" > "$DEPLOYED_FILE.tmp" && mv "$DEPLOYED_FILE.tmp" "$DEPLOYED_FILE"
 
 echo
 echo "======================================================================"

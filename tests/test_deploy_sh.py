@@ -1,8 +1,11 @@
-"""deploy/deploy.sh and the repo's pinned Python (.python-version, #314).
+"""deploy/deploy.sh: the repo's pinned Python (.python-version, #314), and a
+deploy that stops partway (#381, #382).
 
 Each test runs the real script against a scratch hub tree, with a fake `uv`
 first on PATH that prints a canned `--dry-run` plan and records what it was
-asked to do.
+asked to do. The tree's .venv/bin holds stand-ins for the app (`import main`,
+`run.py --validate`: $FAKE_VALIDATE=bad fails it) and alembic; anything else
+goes to the real Python.
 """
 import os
 import subprocess
@@ -36,6 +39,24 @@ esac
 echo "uv $*" >> "$log"
 """
 
+FAKE_PYTHON = """#!/bin/sh
+case "$1" in
+  -c) case "$2" in *"import main"*) echo "app version: test"; exit 0 ;; esac ;;
+  run.py) echo "validate: ${{FAKE_VALIDATE:-ok}}"; [ "${{FAKE_VALIDATE:-ok}}" = ok ]; exit $? ;;
+esac
+exec {python} "$@"
+"""
+
+# With $FAKE_PNPM=ok, a build puts an index.html where --outDir says.
+FAKE_PNPM = """#!/bin/sh
+[ "$FAKE_PNPM" = ok ] || { echo 'no pnpm in this test' >&2; exit 1; }
+out=
+prev=
+for a in "$@"; do [ "$prev" = --outDir ] && out=$a; prev=$a; done
+[ -n "$out" ] && mkdir -p "$out" && echo built > "$out/index.html"
+exit 0
+"""
+
 REBUILD = "Using CPython 3.14.10\\nWould replace project environment at: .venv\\nWould install 1 package\\n + fastapi==1.0\\n"
 IN_PLACE = "Would install 1 package\\n + fastapi==1.0\\n"
 
@@ -58,17 +79,23 @@ def hub(tmp_path):
     uv.write_text(FAKE_UV.format(log=log))
     uv.chmod(0o755)
     pnpm = bin_dir / "pnpm"
-    pnpm.write_text("#!/bin/sh\necho 'no pnpm in this test' >&2\nexit 1\n")
+    pnpm.write_text(FAKE_PNPM)
     pnpm.chmod(0o755)
 
-    (live / ".venv" / "bin").mkdir(parents=True)
-    (live / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    venv_bin = live / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "python").write_text(FAKE_PYTHON.format(python=sys.executable))
+    (venv_bin / "alembic").write_text("#!/bin/sh\necho \"alembic $*\"\n")
+    for f in ("python", "alembic"):
+        (venv_bin / f).chmod(0o755)
     (live / "config.toml").write_text(f'[database]\npath = "{data / "nova-hub.db"}"\n')
-    (live / ".gitignore").write_text(".venv/\nconfig.toml\n")
+    (live / ".gitignore").write_text(".venv/\nconfig.toml\nfrontend/dist/\nfrontend/node_modules/\n")
     (live / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
     (live / "uv.lock").write_text("version = 1\n")
+    (live / "frontend").mkdir()
+    (live / "frontend" / "package.json").write_text("{}\n")
     _git(live, "init", "-q", "-b", "main")
-    _git(live, "add", ".gitignore", "pyproject.toml", "uv.lock")
+    _git(live, "add", ".gitignore", "pyproject.toml", "uv.lock", "frontend/package.json")
     _git(live, "commit", "-q", "-m", "base")
     origin = tmp_path / "origin.git"
     _git(tmp_path, "clone", "-q", "--bare", str(live), str(origin))
@@ -86,7 +113,7 @@ def hub(tmp_path):
                                 timeout=60, env=full, cwd=live)
         return result, log.read_text().splitlines() if log.exists() else []
 
-    run.live, run.origin = live, origin
+    run.live, run.origin, run.home = live, origin, home
     return run
 
 
@@ -154,3 +181,43 @@ def test_here_stops_when_uv_cannot_plan(hub, tmp_path):
     assert result.returncode == 1
     assert "no interpreter for 3.14" in result.stdout
     assert "STOP: uv cannot plan the venv" in result.stdout
+
+
+# ── a deploy that stops partway (#381, #382) ─────────────────────────────
+
+def _deploy(hub, **env):
+    return hub("--ref", "next", FAKE_PLAN=IN_PLACE, FAKE_PNPM="ok", **env)
+
+
+def test_a_failed_validation_stops_the_deploy(hub):
+    """#382: run.py --validate was piped into tail, whose status hid a failure."""
+    _push_branch_with_pin(hub, "3.14")
+    result, _ = _deploy(hub, FAKE_VALIDATE="bad")
+    assert result.returncode == 1, result.stdout
+    assert "validate: bad" in result.stdout
+    assert "STOP: this step failed: .venv/bin/python run.py --validate" in result.stdout
+    assert "Deployed next" not in result.stdout
+    assert not (hub.home / "deploy-deployed-commit.txt").exists()
+
+
+def test_a_deploy_that_stopped_partway_runs_again_at_the_same_commit(hub):
+    """#381: the checkout comes first, so HEAD at the target used to read as
+    done and the rerun did nothing."""
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=hub.live, capture_output=True,
+                          text=True, check=True).stdout.strip()
+    _push_branch_with_pin(hub, "3.14")
+    _deploy(hub, FAKE_VALIDATE="bad")
+
+    result, calls = _deploy(hub)
+    assert result.returncode == 0, result.stdout
+    assert "no deploy of it finished: running its steps again" in result.stdout
+    assert "Deployed next" in result.stdout
+    target = subprocess.run(["git", "rev-parse", "HEAD"], cwd=hub.live, capture_output=True,
+                            text=True, check=True).stdout.strip()
+    assert (hub.home / "deploy-deployed-commit.txt").read_text().strip() == target
+    # The rollback still names the commit before the first attempt, not the target.
+    assert (hub.home / "deploy-rollback-commit.txt").read_text().strip() == base
+
+    result, _ = _deploy(hub)
+    assert result.returncode == 0
+    assert "Already at next. Nothing to do." in result.stdout

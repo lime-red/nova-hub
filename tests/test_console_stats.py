@@ -220,3 +220,37 @@ def test_the_activity_feed_reads_a_hub_on_10_as_board_0a(db, league, monkeypatch
     feed = StatsService(db).get_recent_activity(limit=5)
     assert sorted(i["type"] for i in feed) == ["download", "upload"]
     assert feed[0]["type"] == "download" and feed[1]["type"] == "upload"
+
+
+# -- slow reads run in the thread pool (#369) ------------------------------------
+
+THREADED_READS = {
+    "dashboard": ["get_dashboard_stats", "get_recent_activity", "get_active_alerts",
+                  "get_activity_chart", "get_league_chart", "get_dashboard"],
+    "leagues": ["get_league_member_status", "get_league_turnaround"],
+    "clients": ["get_client_league_status", "list_clients"],
+    "processing": ["list_runs", "summarise_runs"],
+}
+
+
+@pytest.mark.parametrize("module, name", [(m, n) for m, ns in THREADED_READS.items() for n in ns])
+def test_a_slow_read_is_a_plain_def_and_reads_one_snapshot(module, name):
+    """An async def's database work held the event loop, and every board's
+    poll waited behind it (#363, #369). A plain def runs in the thread pool,
+    where uploads commit meanwhile, so it reads from one snapshot."""
+    import importlib
+    import inspect
+
+    fn = getattr(importlib.import_module(f"backend.api.management.{module}"), name)
+    assert not inspect.iscoroutinefunction(fn)
+    assert "read_snapshot(db)" in inspect.getsource(fn)
+
+
+def test_the_dashboard_reads_one_snapshot(db, league, console, monkeypatch):
+    import backend.api.management.dashboard as dashboard
+    seen = []
+    real = dashboard.read_snapshot
+    monkeypatch.setattr(dashboard, "read_snapshot", lambda s: (seen.append(s), real(s)))
+    response = console.get("/management/api/v1/dashboard")
+    assert response.status_code == 200, response.text
+    assert seen == [db]

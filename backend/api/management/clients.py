@@ -250,7 +250,7 @@ async def get_client(
 
 @router.get("/{client_id}/league-status", response_model=LeagueStatusResponse,
             summary="Client League Status")
-async def get_client_league_status(
+def get_client_league_status(
     client_id: int,
     scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db),
@@ -269,6 +269,7 @@ async def get_client_league_status(
       -b cookies.txt
     ```
     """
+    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     scope.require_client(client_id)
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:

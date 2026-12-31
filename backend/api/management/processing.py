@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from backend.core.database import get_db
+from backend.core.database import get_db, read_snapshot
 from backend.core.scope import Scope, get_scope, runs_touching
 from backend.core.security import require_admin
 from backend.logging_config import get_logger
@@ -108,7 +108,7 @@ def _problem_clause():
 
 
 @router.get("/runs", response_model=List[ProcessingRunResponse], summary="List Processing Runs")
-async def list_runs(
+def list_runs(
     limit: int = Query(50, ge=1, le=200, description="Number of runs to return"),
     before_id: Optional[int] = Query(None, description="Only runs older than this one: "
                                      "the last id of the previous page"),
@@ -140,6 +140,7 @@ async def list_runs(
       -b cookies.txt
     ```
     """
+    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     query = _runs_query(db, scope, league_id, days)
     if before_id is not None:
         query = query.filter(ProcessingRun.id < before_id)
@@ -182,7 +183,7 @@ async def list_runs(
 
 @router.get("/runs/summary", response_model=ProcessingRunSummary,
             summary="Summarise Processing Runs")
-async def summarise_runs(
+def summarise_runs(
     league_id: Optional[int] = Query(None, description="Only runs in this league"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only runs started in "
                                 "the last this many days; all when omitted"),
@@ -201,6 +202,7 @@ async def summarise_runs(
       -b cookies.txt
     ```
     """
+    read_snapshot(db)  # in the thread pool: one snapshot (#369)
     query = _runs_query(db, scope, league_id, days)
     by_status = dict(
         query.with_entities(ProcessingRun.status, func.count(ProcessingRun.id))

@@ -63,7 +63,7 @@ command -v python3 > /dev/null || { echo "check-logs.sh needs python3 to read th
 # One read, each entry's priority with its message (#391 F1): two reads could
 # disagree on what --since meant, or miss an entry written between them.
 # ${SCOPE:+"$SCOPE"}: no empty word when it is unset.
-if ! journalctl ${SCOPE:+"$SCOPE"} -u "$UNIT" --since "$SINCE" -o json \
+if ! journalctl ${SCOPE:+"$SCOPE"} -u "$UNIT" --since "$SINCE" -o json --all \
     --output-fields=PRIORITY,MESSAGE --no-pager > "$log" 2> "$err"; then
   cat "$err" >&2
   echo "could not read the journal of $where (is this user in systemd-journal?)" >&2

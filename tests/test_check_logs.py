@@ -97,7 +97,7 @@ def test_user_reads_the_user_units_journal(journal):
     """F3 on PR #319: deploy.sh --here restarts a user unit."""
     result, args = journal("--user", "--since", "now", FAKE_LOG="ok\\n")
     assert result.returncode == 0, result.stderr
-    assert args == ["--user", "-u", "nova-hub", "--since", "now", "-o", "json", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
+    assert args == ["--user", "-u", "nova-hub", "--since", "now", "-o", "json", "--all", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
     assert "(user unit)" in result.stdout
 
 
@@ -115,7 +115,7 @@ def test_over_ssh_the_script_runs_remotely_from_stdin(journal):
 def test_on_the_host_it_reads_the_units_journal_since_the_time(journal):
     result, args = journal("--since", "02:29:45", FAKE_LOG="ok\\n")
     assert result.returncode == 0, result.stderr
-    assert args == ["-u", "nova-hub", "--since", "02:29:45", "-o", "json", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
+    assert args == ["-u", "nova-hub", "--since", "02:29:45", "-o", "json", "--all", "--output-fields=PRIORITY,MESSAGE", "--no-pager"]
     assert "nova-hub since 02:29:45" in result.stdout
 
 
@@ -174,6 +174,15 @@ def test_a_message_journald_stored_as_bytes_is_read(journal, tmp_path):
     result, _ = journal()
     assert result.returncode == 1
     assert "1 error line(s)" in result.stdout
+
+
+def test_a_long_message_reaches_the_check_whole(journal):
+    """F3 on #391: without --all, -o json writes a field over 4096 bytes as null."""
+    line = "| ERROR | " + "x" * 5000
+    result, args = journal(FAKE_LOG=line)
+    assert "--all" in args
+    assert result.returncode == 1
+    assert "x" * 5000 in result.stdout
 
 
 def test_a_journal_that_is_not_json_is_not_reported_clean(journal, tmp_path):

@@ -1018,6 +1018,11 @@ def _check_bbs_index(db: Session, league_id: int, bbs_index: int,
     """Raise 400 unless bbs_index is in range and free in this league."""
     if not (1 <= bbs_index <= MAX_BBS_INDEX):
         raise HTTPException(status_code=400, detail=f"BBS ID must be between 1 and {MAX_BBS_INDEX}")
+    from backend.services.applications import hub_index
+    if bbs_index == hub_index():
+        # The nodelist generator leaves a member on the hub's index out (#374).
+        raise HTTPException(status_code=400,
+                            detail=f"BBS ID {bbs_index} is the hub's own in every league")
     query = db.query(LeagueMembership).filter(
         LeagueMembership.league_id == league_id,
         LeagueMembership.bbs_index == bbs_index,

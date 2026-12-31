@@ -187,7 +187,8 @@ def _suggest(db: Session, application: Application, league: League) -> LeagueSug
         .order_by(LeagueMembership.bbs_index)
         .all()
     )
-    taken = {m.bbs_index for m in members}
+    # The hub's own index is never free, though no membership holds it.
+    taken = {m.bbs_index for m in members} | {applications.hub_index()}
     index, address = None, None
     client = application.client if application.kind == applications.LEAGUES else None
     if client is not None:
@@ -201,8 +202,7 @@ def _suggest(db: Session, application: Application, league: League) -> LeagueSug
     if index is None:
         # None when every index is taken: the review still opens, so the
         # application can be rejected or granted its other leagues.
-        index = next((i for i in range(1, MAX_BBS_INDEX + 1)
-                      if i not in taken and i != _hub_index()), None)
+        index = next((i for i in range(1, MAX_BBS_INDEX + 1) if i not in taken), None)
     return LeagueSuggestion(
         league_id=league.id,
         full_id=league.full_id,
@@ -214,13 +214,6 @@ def _suggest(db: Session, application: Application, league: League) -> LeagueSug
         taken=[TakenIndex(bbs_index=m.bbs_index, bbs_name=m.client.bbs_name,
                           ftn_address=m.fidonet_address) for m in members],
     )
-
-
-def _hub_index() -> Optional[int]:
-    try:
-        return int(get_config().get("hub", {}).get("bbs_index"))
-    except (TypeError, ValueError):
-        return None
 
 
 @router.get("/{application_id}", response_model=ApplicationReview, summary="Review Application")

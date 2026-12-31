@@ -177,6 +177,19 @@ def test_index_clash_names_the_holder(api, world):
     assert _member(db, world["ma"]) == (2, "135:135/20")
 
 
+def test_the_hubs_own_index_is_refused(api, world):
+    # [hub] bbs_index is "01" in the test config; the nodelist would leave
+    # a member on it out (#374).
+    client, db = api
+
+    r = client.patch(f"{LEAGUES}/{world['league']}/members/{world['ma']}",
+                     json={"bbs_index": 1})
+
+    assert r.status_code == 400
+    assert "hub's own" in r.json()["detail"]
+    assert _member(db, world["ma"]) == (2, "135:135/20")
+
+
 def test_rejected_edit_writes_nothing(api, world):
     """A valid address with a clashing index must not half-apply."""
     client, db = api

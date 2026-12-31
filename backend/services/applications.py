@@ -34,6 +34,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from backend.core.clock import utcnow
+from backend.core.config import get_config
 from backend.core.security import get_password_hash
 from backend.models.database import (
     Application,
@@ -314,12 +315,24 @@ def _create_client(db: Session, admin: SysopUser, application: Application,
     return client
 
 
+def hub_index() -> int:
+    """The hub's own node number in every league, [hub] bbs_index ("01" by
+    default), read as the nodelist generator reads it. No board may hold it:
+    the generator leaves a member on it out of the nodelist."""
+    try:
+        return int(str(get_config().get("hub.bbs_index", "01")), 10)
+    except ValueError:
+        return 1
+
+
 def _grant(db: Session, client: Client, grant: Grant) -> LeagueMembership:
     league = db.get(League, grant.league_id)
     if league is None:
         raise Refused("One of the granted leagues no longer exists.")
     if not (1 <= grant.bbs_index <= MAX_BBS_INDEX):
         raise Refused(f"A BBS index is between 1 and {MAX_BBS_INDEX}.")
+    if grant.bbs_index == hub_index():
+        raise Refused(f"BBS #{grant.bbs_index} is the hub's own index in every league.")
     holder = (
         db.query(LeagueMembership)
         .filter(LeagueMembership.league_id == league.id,

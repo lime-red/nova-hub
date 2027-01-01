@@ -255,3 +255,107 @@ def test_discard_held_resets_the_clock_retention_counts_from(tmp_path):
     os.utime(f, (past, past))
     kept = discarded_packets.discard_held(held, tmp_path / "data", "902I", HELD)
     assert kept.stat().st_mtime > time.time() - 60
+
+
+# -- review fixes (#420) -------------------------------------------------------
+
+def test_retention_removes_only_discarded_packets_and_never_follows_a_link(tmp_path):
+    """F1: a note in the folder, a folder not named for a league and a link to
+    somewhere else are all left alone; twins of a packet name go."""
+    root = tmp_path / "packets" / "discarded"
+    league = root / "902I"
+    league.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "903I").symlink_to(elsewhere, target_is_directory=True)
+    (root / "notes").mkdir()
+    files = [league / HELD, league / (HELD + ".2"), league / "README.txt",
+             elsewhere / "precious.brp", root / "notes" / "x.brp"]
+    for f in files:
+        f.write_text("x")
+    (league / "link.brp").symlink_to(elsewhere / "precious.brp")
+    past = time.time() - 30 * 86400
+    for f in files:
+        os.utime(f, (past, past))
+    cutoff = utcnow() - timedelta(days=14)
+
+    assert discarded_packets.purge_discarded(tmp_path, cutoff) == (2, 2)
+    assert not (league / HELD).exists() and not (league / (HELD + ".2")).exists()
+    assert (league / "README.txt").exists()
+    assert (elsewhere / "precious.brp").exists() and (league / "link.brp").is_symlink()
+    assert (root / "notes" / "x.brp").exists()
+
+
+@pytest.mark.parametrize("fails", ["copyfile", "unlink"])
+def test_a_discard_that_fails_partway_leaves_the_packet_held(tmp_path, monkeypatch, fails):
+    """F2: the copy is made and timed before it is visible, and the original
+    goes last: any failure leaves the packet where it was, and nothing half
+    made behind."""
+    import shutil
+    held = tmp_path / "held"
+    held.mkdir()
+    (held / HELD).write_text("packet")
+    if fails == "copyfile":
+        monkeypatch.setattr(shutil, "copyfile", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    else:
+        real = Path.unlink
+
+        def unlink(self, *a, **k):
+            if self.parent == held:
+                raise OSError("read-only")
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError):
+        discarded_packets.discard_held(held, tmp_path / "data", "902I", HELD)
+    assert (held / HELD).read_text() == "packet"
+    root = tmp_path / "data" / "packets" / "discarded"
+    assert [p for p in root.rglob("*") if p.is_file()] == []
+
+
+def test_a_discard_in_progress_is_never_in_the_retention_scan(tmp_path, monkeypatch):
+    """F2: while the copy is being made, a purge finds nothing to delete."""
+    import shutil
+    held = tmp_path / "held"
+    held.mkdir()
+    (held / HELD).write_text("packet")
+    past = time.time() - 30 * 86400
+    os.utime(held / HELD, (past, past))
+    data = tmp_path / "data"
+    seen = []
+    real = shutil.copyfile
+
+    def copy(src, dst, *a, **k):
+        out = real(src, dst, *a, **k)
+        os.utime(dst, (past, past))        # as old as the original, mid-discard
+        seen.append(discarded_packets.preview_discarded(data, utcnow() - timedelta(days=14)))
+        return out
+    monkeypatch.setattr(shutil, "copyfile", copy)
+    kept = discarded_packets.discard_held(held, data, "902I", HELD)
+    assert seen == [(0, 0)]
+    assert kept.stat().st_mtime > time.time() - 60
+
+
+def test_a_dismissed_refusal_no_longer_says_the_board_answered(hub):
+    """F3: the refused packet carried the board's only recent TimeCheck. Once
+    dismissed, it doesn't make the board look heard from."""
+    db = hub["db"]
+    db.query(Client).filter(Client.client_id == "board_A").one().bbs_name = "Board Alpha"
+    db.commit()
+    IB.generate_nodelist(db, hub["config"], hub["league"])
+    name = ib_name(2, 1, 1)
+    sent = utcnow().isoformat() + "Z"
+    upload(hub, "A", name, body(2, "Board A", TimeChecks=[{"From": "Board A", "To": "Nova Hub",
+                                                           "Sent": sent}]))
+    _say(hub, 'A packet from node 2 named its board "Board A", but the roster calls\n'
+              '  node 2 "Board Alpha", so it was refused. The two must match exactly.\n')
+    run_batch(hub)
+    s = hub["Session"]()
+    pid = s.query(Packet).filter(Packet.filename == name.upper()).one().id
+    s.close()
+    assert _member_status(hub)["Board Alpha"]["game"]["heard"] is True
+
+    hub["http"].post(f"/management/api/v1/leagues/{hub['league'].id}/ignored/dismiss",
+                     json={"packet_ids": [pid]})
+    alpha = _member_status(hub)["Board Alpha"]
+    assert alpha["game"]["heard"] is False
+    assert alpha["state"] == "game_silent"

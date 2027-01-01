@@ -910,6 +910,7 @@ async function handleDelete() {
           :league-id="leagueId"
           :full-id="`${leaguesStore.currentLeague.league_id}I`"
           @ordered="historyKey++; loadMemberStatus()"
+          @discarded="loadMemberStatus"
         />
 
         <ResetHistory

@@ -51,7 +51,8 @@ test('Dismiss sends the packet id and reloads Member Status', async ({ page, req
   const table = page.locator('.card', { hasText: 'Member Status' })
   await expect(table).toContainText('TEST0201.417')
   const before = loads
-  await table.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await table.locator('details', { hasText: 'TEST0201.417' })
+    .getByRole('button', { name: 'Dismiss', exact: true }).click()
   await expect(table).not.toContainText('TEST0201.417')
   expect(sent).toEqual({ packet_ids: [424242] })
   expect(loads).toBeGreaterThan(before)
@@ -75,11 +76,19 @@ test('Discard asks first, then removes the held packet and reloads', async ({ pa
     await route.fulfill({ response, json: data })
   })
   let method = ''
+  let busy = true   // the first try finds the games running
   await page.route(`${API}/leagues/${ib!.id}/ib-game/held/**`, async (route) => {
     method = route.request().method()
+    if (busy) {
+      busy = false
+      await route.fulfill({ status: 409, json: { detail: "The hub's games are running; try again in a minute" } })
+      return
+    }
     discarded = true
     await route.fulfill({ json: { file: 'L999-2-1-417.brp', kept_as: '/x' } })
   })
+  let statusLoads = 0
+  page.on('request', (r) => { if (r.url().includes(`/leagues/${ib!.id}/member-status`)) statusLoads++ })
 
   await page.goto(`/leagues/${ib!.id}`)
   const row = page.locator('tr', { hasText: 'L999-2-1-417.brp' })
@@ -91,8 +100,18 @@ test('Discard asks first, then removes the held packet and reloads', async ({ pa
   await page.waitForTimeout(300)
   expect(method).toBe('')
 
+  // Refused while the games run: the error shows and the row stays, to try again (#420 F4).
+  page.once('dialog', (d) => d.accept())
+  await row.getByRole('button', { name: 'Discard' }).click()
+  await expect(page.getByRole('alert')).toContainText('try again in a minute')
+  await expect(row.getByRole('button', { name: 'Discard' })).toBeEnabled()
+  expect(method).toBe('DELETE')
+
+  // Then it goes, and Member Status is read again (#420 F5).
+  const before = statusLoads
   page.once('dialog', (d) => d.accept())
   await row.getByRole('button', { name: 'Discard' }).click()
   await expect(page.locator('tr', { hasText: 'L999-2-1-417.brp' })).toHaveCount(0)
-  expect(method).toBe('DELETE')
+  await expect.poll(() => statusLoads).toBeGreaterThan(before)
+  await expect(page.getByRole('alert').filter({ hasText: 'try again' })).toHaveCount(0)
 })

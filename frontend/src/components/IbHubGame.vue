@@ -10,7 +10,7 @@ import ResetProgress from '@/components/ResetProgress.vue'
 import { apiError, gameResetApi, type IbGameState } from '@/services/api'
 
 const props = defineProps<{ leagueId: number; fullId: string }>()
-const emit = defineEmits<{ ordered: [] }>()
+const emit = defineEmits<{ ordered: []; discarded: [] }>()
 
 const state = ref<IbGameState | null>(null)
 const error = ref('')
@@ -87,6 +87,7 @@ async function discard(file: string) {
   discardError.value = ''
   try {
     await gameResetApi.discardHeld(props.leagueId, file)
+    emit('discarded')   // Member Status said it was held (#420 F5)
     await load()
   } catch (e) {
     discardError.value = apiError(e, `Could not discard ${file}`)
@@ -304,8 +305,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <div class="section-head">
           <h4>Held packets <span class="text-muted small">({{ state.held.length }})</span></h4>
         </div>
-        <p v-if="!state.held.length" class="text-muted small">The hub is holding no packets.</p>
         <div v-if="discardError" class="alert alert-danger" role="alert">{{ discardError }}</div>
+        <p v-if="!state.held.length" class="text-muted small">The hub is holding no packets.</p>
         <div v-else class="scroll">
           <table class="table">
             <thead>

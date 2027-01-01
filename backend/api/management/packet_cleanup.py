@@ -101,6 +101,9 @@ async def discard_held(
     if paths is None:
         raise HTTPException(status_code=404, detail=f"The hub has no game for {league.full_id}")
     data_dir = Path(config.get("server", {}).get("data_dir", "./data"))
+    # Plain strings for the log: after a failed audit commit, reading an
+    # expired row would go back to the database (#420 F7).
+    full_id, username = league.full_id, current_user.username
     if not _processing_lock.acquire(blocking=False):
         raise HTTPException(status_code=409,
                             detail="The hub's games are running; try again in a minute")
@@ -123,6 +126,6 @@ async def discard_held(
         db.commit()
     except Exception:
         db.rollback()
-        logger.exception(f"Discarded {name} of {league.full_id} but could not audit it")
-    logger.info(f"{current_user.username} discarded held packet {name} of {league.full_id}")
+        logger.exception(f"Discarded {name} of {full_id} but could not audit it")
+    logger.info(f"{username} discarded held packet {name} of {full_id}")
     return DiscardResponse(file=name, kept_as=str(kept))

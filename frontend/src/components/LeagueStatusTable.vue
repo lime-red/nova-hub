@@ -18,6 +18,7 @@ const emit = defineEmits<{ changed: [] }>()
 const auth = useAuthStore()
 const dismissing = ref<Set<string>>(new Set())
 const dismissError = ref('')
+const DISMISS_BATCH = 500   // the API's limit per request
 
 // Admin: stop showing these ignored or refused packets (#417). The rows keep
 // them; only Member Status lets them go.
@@ -27,12 +28,17 @@ async function dismiss(r: LeagueStatusRow, packets: IgnoredPacket[]) {
   const k = key(r)
   dismissing.value = new Set(dismissing.value).add(k)
   dismissError.value = ''
+  let changed = false
   try {
-    await gameResetApi.dismissIgnored(r.league_id, ids)
-    emit('changed')
+    // In batches the API takes; reload after any that landed (#420 F6).
+    for (let i = 0; i < ids.length; i += DISMISS_BATCH) {
+      await gameResetApi.dismissIgnored(r.league_id, ids.slice(i, i + DISMISS_BATCH))
+      changed = true
+    }
   } catch (e) {
     dismissError.value = apiError(e, 'Could not dismiss that')
   } finally {
+    if (changed) emit('changed')
     const next = new Set(dismissing.value)
     next.delete(k)
     dismissing.value = next

@@ -16,7 +16,7 @@ Two kinds, both from the console's admin views:
 import os
 import re
 import shutil
-import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -28,6 +28,10 @@ logger = get_logger(context="discarded_packets")
 SUBDIR = ("packets", "discarded")
 # IB packet files as the game names them: no folders, no hidden files.
 _HELD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.brp$", re.IGNORECASE)
+# A league's folder is its full id (902I); a twin of a name discard_held
+# already used carries a number (#420 F1).
+_LEAGUE_DIR = re.compile(r"^[0-9]{3}I$")
+_TWIN = re.compile(r"\.[1-9][0-9]*$")
 
 
 class NotDiscarded(Exception):
@@ -59,12 +63,24 @@ def discard_held(held_dir: Path, data_dir: Path, full_id: str, name: str) -> Pat
     while dest.exists():
         dest = dest_dir / f"{name}.{n}"
         n += 1
+    # A fresh copy, timed now, is made under a name the retention scan never
+    # looks at, and published whole; the original goes last. So a purge running
+    # meanwhile never sees the packet with its old time, and any failure leaves
+    # it held (#420 F2).
+    with tempfile.NamedTemporaryFile(dir=dest_dir.parent, prefix=".discarding-",
+                                     delete=False) as f:
+        tmp = Path(f.name)
     try:
-        os.replace(src, dest)
-    except OSError:
-        shutil.move(str(src), str(dest))   # another filesystem
-    now = time.time()
-    os.utime(dest, (now, now))             # retention counts from the discard
+        shutil.copyfile(src, tmp)
+        os.utime(tmp, None)                # retention counts from the discard
+        os.replace(tmp, dest)
+        try:
+            src.unlink()
+        except OSError:
+            dest.unlink(missing_ok=True)
+            raise
+    finally:
+        tmp.unlink(missing_ok=True)
     return dest
 
 
@@ -72,9 +88,19 @@ def _files(data_dir) -> list:
     if not data_dir:
         return []
     root = Path(data_dir).joinpath(*SUBDIR)
-    if not root.is_dir():
+    if root.is_symlink() or not root.is_dir():
         return []
-    return [p for p in root.glob("*/*") if p.is_file()]
+    # Only what discard_held writes: a league's real folder, and packet names
+    # in it. Anything else there (a note, a link elsewhere) is left alone.
+    out = []
+    for folder in root.iterdir():
+        if folder.is_symlink() or not folder.is_dir() or not _LEAGUE_DIR.match(folder.name):
+            continue
+        for p in folder.iterdir():
+            if (not p.is_symlink() and p.is_file()
+                    and valid_held_name(_TWIN.sub("", p.name))):
+                out.append(p)
+    return out
 
 
 def _aged(data_dir, cutoff: Optional[datetime]) -> list:

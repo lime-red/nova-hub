@@ -381,7 +381,9 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
     ruleset_at = None             # when the packet that stated view.ruleset came in
     from_board = (db.query(Packet)
                   .filter(Packet.league_id == league.id, Packet.source_bbs_index == board,
-                          Packet.dest_bbs_index == hub)
+                          Packet.dest_bbs_index == hub,
+                          # a dismissed packet says nothing of the board (#420 F3)
+                          Packet.game_ignore_dismissed_at.is_(None))
                   .order_by(Packet.id.desc()).limit(IB_PACKETS_READ).all())
     for packet in from_board:
         p = _stored_json(packet, data_dir)

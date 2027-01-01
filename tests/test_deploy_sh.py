@@ -440,3 +440,30 @@ def test_a_database_url_override_stops_the_deploy_before_anything_moves(hub):
     assert "s3cret-pass" not in result.stdout + result.stderr
     assert "database backup" not in result.stdout
     assert not any(line.startswith("uv sync") for line in log)
+
+
+def test_the_integrity_check_reads_a_database_whose_name_has_uri_characters(hub, tmp_path):
+    """#414: a literal '#' ended the file URI's path, so the check could open
+    another database (here: none, which sqlite makes empty and calls ok)."""
+    import sqlite3
+    odd = tmp_path / "hub#2.db"
+    con = sqlite3.connect(odd)
+    con.execute("create table t (x)")
+    con.commit()
+    con.close()
+    (hub.live / "config.toml").write_text(f'[database]\npath = "{odd}"\n')
+    _push_branch_with_pin(hub, "3.14")
+    result, _ = _deploy(hub)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "integrity: ok" in result.stdout
+    assert not (tmp_path / "hub").exists(), "the check opened the path cut at '#'"
+
+
+def test_the_success_banner_says_how_to_roll_back_a_migration(hub):
+    """#415: it said to deploy the previous tag first, which can't read the
+    new schema."""
+    _push_branch_with_pin(hub, "3.14")
+    result, _ = _deploy(hub)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "can't read the new schema: stop the hub first" in result.stdout
+    assert "then deploy the previous tag" in result.stdout

@@ -128,12 +128,8 @@ async def lifespan(app: FastAPI):
     from backend.services.providers.sr_games import SRGamesProvider
     claims_db = get_session()
     try:
-        def committed(name, digest):
-            return claims_db.query(Packet.id).filter(
-                Packet.filename == name, Packet.checksum == digest,
-                Packet.processed_at != None).first() is not None  # noqa: E711
         SRGamesProvider.recover_claims(config.get("server", {}).get("data_dir", "./data"),
-                                       committed)
+                                       SRGamesProvider.committed_in(claims_db))
     except Exception:
         logger.exception("Could not put back abandoned claims")
     finally:

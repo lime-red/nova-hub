@@ -201,10 +201,24 @@ class SRGamesProvider(GameProvider):
 
                 if src:
                     # If direct routed (not for hub), copy to outbound first
-                    if packet.dest_bbs_index != hub_index:
+                    # Not a quarantined one: it is no board's to collect (#416 F13).
+                    if packet.dest_bbs_index != hub_index and not packet.has_error:
                         dst_outbound = hub_outbound_dir / src.name
                         shutil.copy2(src, dst_outbound)
                         logger.info(f"Direct routed packet {src.name} copied to outbound for BBS {packet.dest_bbs_index}")
+                        # The file is this row's now: an older unread version
+                        # for the same board can never be served (#416 F14).
+                        service.db.query(Packet).filter(
+                            Packet.league_id == packet.league_id,
+                            Packet.filename == packet.filename,
+                            Packet.dest_client_id == packet.dest_client_id,
+                            Packet.id < packet.id,
+                            Packet.processed_at.isnot(None),
+                            Packet.downloaded_at.is_(None),
+                            Packet.checksum != packet.checksum,
+                        ).update({Packet.has_error: True,
+                                  Packet.error_message: "superseded by a newer version of the packet"},
+                                 synchronize_session=False)
 
                     # A copy: the claim stays until the rows are committed, so
                     # a hub that stops before the commit still has it to put
@@ -256,6 +270,12 @@ class SRGamesProvider(GameProvider):
             return dosemu_result
 
         except Exception as e:
+            # Nothing half done may reach the run's own commit: rows marked
+            # processed whose files go back to inbound would never run (#416 F15).
+            try:
+                service.db.rollback()
+            except Exception as exc:
+                logger.error(f"Could not roll back after {game_type} failed: {exc}")
             logger.error(f"Error processing {game_type}: {e}")
             return {"status": "error", "error": str(e)}
         finally:
@@ -293,6 +313,20 @@ class SRGamesProvider(GameProvider):
             claim_dir.rmdir()
         except OSError:
             pass
+
+    @staticmethod
+    def committed_in(db):
+        """For recover_claims: a claim is already archived when a processed
+        row has its name and bytes and no pending row does. A pending row
+        wins: the same packet sent again after an older copy was processed
+        still needs its file (#416 F12)."""
+        def committed(name, digest) -> bool:
+            matching = db.query(Packet.id).filter(
+                Packet.filename == name, Packet.checksum == digest)
+            if matching.filter(Packet.processed_at.is_(None)).first() is not None:
+                return False
+            return matching.filter(Packet.processed_at.isnot(None)).first() is not None
+        return committed
 
     @classmethod
     def recover_claims(cls, data_dir, committed=None) -> int:

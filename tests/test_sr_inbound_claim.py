@@ -259,3 +259,4 @@ def test_a_claim_whose_run_committed_it_is_removed_not_put_back(tmp_path):
     assert not (packets / "inbound" / NAME).exists()
     assert (packets / "inbound" / "013B0301.001").read_bytes() == b"pending"
     assert not (packets / "claimed" / "77").exists()
+

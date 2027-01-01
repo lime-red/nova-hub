@@ -382,6 +382,10 @@ class TestDeliveryOwnersAreFilledIn:
             (104, "06", 6, "2026-04-01 00:00:00"),     # only after the row
             (105, "08", 7, "2026-02-01 00:00:00"),
             (106, "09", 7, "2026-02-10 00:00:00"),     # away on 09 then
+            # codex's re-review 2 case: "quiet" proves 06 before row 10, but
+            # then sends from 0A after it
+            (107, "06", 6, "2026-04-05 00:00:00"),
+            (108, "0A", 6, "2026-04-20 00:00:00"),
         ]
         con.executemany(
             "INSERT INTO packets (id, filename, league_id, source_bbs_index, dest_bbs_index,"
@@ -398,6 +402,7 @@ class TestDeliveryOwnersAreFilledIn:
             (7, "05", "2026-03-01 00:00:00", None, None),      # "gone"'s mail, not "moved"'s
             (8, "06", "2026-03-01 00:00:00", None, None),      # no evidence before it
             (9, "08", "2026-03-01 00:00:00", None, None),      # queued while "back" was away
+            (10, "06", "2026-04-10 00:00:00", None, None),     # the holder moved on since
         ]
         con.executemany(
             "INSERT INTO packets (id, filename, league_id, source_bbs_index, dest_bbs_index,"
@@ -417,4 +422,4 @@ class TestDeliveryOwnersAreFilledIn:
             con.close()
         assert got == {1: (1, False), 2: (2, False), 3: (None, False), 4: (None, True),
                        5: (None, False), 6: (2, False), 7: (None, True), 8: (None, True),
-                       9: (None, True)}
+                       9: (None, True), 10: (None, True)}

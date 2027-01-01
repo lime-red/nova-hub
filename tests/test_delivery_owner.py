@@ -2,6 +2,9 @@
 (#409), so a board index that changes hands doesn't hand over what was
 queued for the last holder."""
 import hashlib
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from backend.core.clock import utcnow
 from backend.core.security import get_password_hash
@@ -198,3 +201,208 @@ def test_a_nodelist_republished_for_the_new_holder_is_not_left_quarantined(hub, 
     db.expire_all()
     row = db.query(Packet).filter(Packet.filename == "BRNODES.555").one()
     assert row.dest_client_id == new.id and not row.has_error and row.error_message is None
+
+
+def test_a_rewrite_of_mail_queued_for_a_boards_last_holder_is_quarantined(hub, monkeypatch):
+    """#416 F13: board 02's game grows a pending packet for 03 under its name.
+    03 changed hands meanwhile, so the rewrite (which carries the first
+    version's records) is not the new holder's."""
+    from backend.api.service import packets as packets_api
+    from backend.services.league_utils import quarantine_deliveries
+
+    class UploadConfig:
+        class security:
+            max_upload_size_bytes = 1 << 20
+
+        def get(self, key, default=None):
+            return {"data_dir": str(data_dir)} if key == "server" else default
+
+    client, db, league, data_dir = hub
+    monkeypatch.setattr(packets_api, "get_config", lambda: UploadConfig())
+    first = Client(client_id="first", client_secret="x", bbs_name="First")
+    second = Client(client_id="second", client_secret="x", bbs_name="Second")
+    db.add_all([first, second])
+    db.commit()
+    db.add(LeagueMembership(client_id=first.id, league_id=league.id, bbs_index=3))
+    db.commit()
+    headers = {**_bearer(client), "Content-Type": "application/octet-stream"}
+    r = client.put(f"{PACKETS}/555B0203.001", content=b"records for first", headers=headers)
+    assert r.status_code in (200, 201), r.text
+    leaving = db.query(LeagueMembership).filter(LeagueMembership.client_id == first.id).one()
+    quarantine_deliveries(db, leaving)
+    db.delete(leaving)
+    db.commit()
+    db.add(LeagueMembership(client_id=second.id, league_id=league.id, bbs_index=3))
+    db.commit()
+    r = client.put(f"{PACKETS}/555B0203.001", content=b"records for first, and more",
+                   headers=headers)
+    assert r.status_code in (200, 201), r.text
+    db.expire_all()
+    newest = db.query(Packet).filter(Packet.filename == "555B0203.001") \
+        .order_by(Packet.id.desc()).first()
+    assert newest.dest_client_id == second.id
+    assert newest.has_error is True and "changed hands" in newest.error_message
+
+
+def test_a_rewrite_for_the_same_holder_is_not_quarantined(hub, monkeypatch):
+    """#416 F13: the ordinary case, a packet grown before its board collects it."""
+    from backend.api.service import packets as packets_api
+
+    class UploadConfig:
+        class security:
+            max_upload_size_bytes = 1 << 20
+
+        def get(self, key, default=None):
+            return {"data_dir": str(data_dir)} if key == "server" else default
+
+    client, db, league, data_dir = hub
+    monkeypatch.setattr(packets_api, "get_config", lambda: UploadConfig())
+    third = Client(client_id="third", client_secret="x", bbs_name="Third")
+    db.add(third)
+    db.commit()
+    db.add(LeagueMembership(client_id=third.id, league_id=league.id, bbs_index=3))
+    db.commit()
+    headers = {**_bearer(client), "Content-Type": "application/octet-stream"}
+    for body in (b"v1", b"v1 and v2"):
+        r = client.put(f"{PACKETS}/555B0203.001", content=body, headers=headers)
+        assert r.status_code in (200, 201), r.text
+    db.expire_all()
+    assert not any(p.has_error for p in db.query(Packet).all())
+
+
+# -- second re-review (#416 F12, F14, F15): a real session ----------------------
+
+def _real_batch(hub, monkeypatch, game_run, rows):
+    """process_league on the hub fixture's own database, for rows already
+    committed there whose files are in hub inbound."""
+    from backend.services.games import game_for_letter
+    from backend.services.league_games import GameInstall
+    from backend.services.processing_service import ProcessingService
+    import backend.services.providers.sr_games as sr_games
+
+    _, db, league, data = hub
+    for sub in ("packets/inbound", "packets/outbound", "packets/processed"):
+        (data / sub).mkdir(parents=True, exist_ok=True)
+    game = data / "dosemu" / "555" / "bre"
+    install = GameInstall(league_db_id=league.id, full_id="555B", game=game_for_letter("B"),
+                          folder=game, state="ready", enabled=True,
+                          inbound=game / "inbound", outbound=game / "outbound",
+                          timeout=60, dos_path="C:\\B555")
+    monkeypatch.setattr(sr_games, "league_game", lambda config, league: install)
+    service = ProcessingService(db, {"hub": {"bbs_index": "01"},
+                                     "server": {"data_dir": str(data)}})
+    service.dosemu_runner = MagicMock(run_game_process=game_run)
+    service.ingest_processing_files = AsyncMock()
+    service.collect_outbound_packets = AsyncMock()
+
+    async def run(run_id):
+        return await sr_games.SRGamesProvider().process_league(service, league, rows(), run_id)
+    return run
+
+
+async def _eats(install):
+    for f in install.inbound.iterdir():
+        f.unlink()
+    return {"status": "success", "output": ""}
+
+
+def _direct(db, league, holder, body, **kw):
+    row = Packet(filename="555B0203.001", league_id=league.id, source_bbs_index="02",
+                 dest_bbs_index="03", dest_client_id=holder.id, sequence_number=1,
+                 file_size=len(body), checksum=hashlib.sha256(body).hexdigest(), **kw)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _third(db, league):
+    from backend.models.database import Client, LeagueMembership
+    third = Client(client_id="third", client_secret="x", bbs_name="Third")
+    db.add(third)
+    db.commit()
+    db.add(LeagueMembership(client_id=third.id, league_id=league.id, bbs_index=3))
+    db.commit()
+    return third
+
+
+@pytest.mark.asyncio
+async def test_a_newer_direct_version_retires_the_unread_older_one(hub, monkeypatch):
+    """F14: two batches each publish a version to 03's one outbound file;
+    the older unread row could never be served again and would sit in the
+    listing for ever."""
+    _, db, league, data = hub
+    third = _third(db, league)
+    inbound = data / "packets" / "inbound"
+    inbound.mkdir(parents=True, exist_ok=True)
+    first = _direct(db, league, third, b"version one")
+    (inbound / first.filename).write_bytes(b"version one")
+    assert (await _real_batch(hub, monkeypatch, _eats, lambda: [first])(1))["status"] == "success"
+    second = _direct(db, league, third, b"version two")
+    (inbound / second.filename).write_bytes(b"version two")
+    assert (await _real_batch(hub, monkeypatch, _eats, lambda: [second])(2))["status"] == "success"
+    db.expire_all()
+    assert (data / "packets" / "outbound" / first.filename).read_bytes() == b"version two"
+    assert db.get(Packet, first.id).has_error is True
+    assert not db.get(Packet, second.id).has_error
+
+
+@pytest.mark.asyncio
+async def test_a_quarantined_direct_upload_is_not_put_in_outbound(hub, monkeypatch):
+    """F13: a row quarantined at upload is archived, never published."""
+    _, db, league, data = hub
+    third = _third(db, league)
+    inbound = data / "packets" / "inbound"
+    inbound.mkdir(parents=True, exist_ok=True)
+    row = _direct(db, league, third, b"grown", has_error=True,
+                  error_message="rewritten after its board changed hands")
+    (inbound / row.filename).write_bytes(b"grown")
+    assert (await _real_batch(hub, monkeypatch, _eats, lambda: [row])(1))["status"] == "success"
+    assert not (data / "packets" / "outbound" / row.filename).exists()
+    assert (data / "packets" / "processed" / row.filename).read_bytes() == b"grown"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_archive_copy_leaves_nothing_for_the_runs_commit(hub, monkeypatch):
+    """F15: the copy to processed fails after the row was marked processed;
+    the run's own status commit must not make that stick."""
+    import backend.services.providers.sr_games as sr_games
+    _, db, league, data = hub
+    third = _third(db, league)
+    inbound = data / "packets" / "inbound"
+    inbound.mkdir(parents=True, exist_ok=True)
+    row = _direct(db, league, third, b"mail")
+    (inbound / row.filename).write_bytes(b"mail")
+    real_copy = sr_games.shutil.copy2
+
+    def full(src, dst, *a, **kw):
+        if "processed" in str(dst):
+            raise OSError("No space left on device")
+        return real_copy(src, dst, *a, **kw)
+    monkeypatch.setattr(sr_games.shutil, "copy2", full)
+    result = await _real_batch(hub, monkeypatch, _eats, lambda: [row])(1)
+    assert result["status"] == "error"
+    db.commit()                    # as the run records its failure
+    db.expire_all()
+    assert db.get(Packet, row.id).processed_at is None
+    assert (inbound / row.filename).read_bytes() == b"mail"
+
+
+def test_a_pending_resend_keeps_its_claim_at_startup(hub):
+    """F12: the same bytes were processed once before; this copy is a new,
+    pending row's, so recovery puts it back rather than dropping it."""
+    from backend.core.clock import utcnow
+    from backend.services.providers.sr_games import SRGamesProvider
+    _, db, league, data = hub
+    third = _third(db, league)
+    _direct(db, league, third, b"again", processed_at=utcnow())
+    _direct(db, league, third, b"again")
+    claim = data / "packets" / "claimed" / "9"
+    claim.mkdir(parents=True)
+    (claim / "555B0203.001").write_bytes(b"again")
+    committed = SRGamesProvider.committed_in(db)
+    SRGamesProvider.recover_claims(data, committed)
+    assert (data / "packets" / "inbound" / "555B0203.001").read_bytes() == b"again"
+    # and with only the processed row, the claim is archived already
+    db.query(Packet).filter(Packet.processed_at.is_(None)).delete()
+    db.commit()
+    assert committed("555B0203.001", hashlib.sha256(b"again").hexdigest()) is True

@@ -7,8 +7,9 @@ and the hub kept no record of who held an index when. So a waiting row is
 given its board's holder now only where the packets themselves show that
 holder had the board when the row was made: the last upload from that board
 at or before the row was the holder's own (uploads record their client since
-December 2026), and the holder sent from no other board of the league between
-that upload and the row (it didn't move away and back, #416 F1). A row with a holder but no such evidence is quarantined
+December 2026). Nothing since may say the board changed hands: the holder sent
+from no other board of the league after that upload, and no other client sent
+from this board after it (#416 F1). A row with a holder but no such evidence is quarantined
 (has_error, with the reason): no one can collect it, and retention lets it
 go. Rows with no holder are left as they are; no one can collect those
 either. Downloaded rows are history and are left alone (#416 F1).
@@ -60,9 +61,14 @@ def _proved(row, board, client_id, by_board, by_client) -> bool:
     at = bisect.bisect_right(times, at_row)
     if at == 0 or clients[at - 1] != client_id:
         return False
+    # ... and nothing since says the board changed hands: the holder sent
+    # from no other board after that upload, and no one else sent from this
+    # board after it either, up to now (#416 F1, re-review 2).
     since = times[at - 1]
-    return not any(since < t <= at_row and b != board[1]
-                   for t, b in by_client.get((board[0], client_id), ()))
+    if any(since < t and b != board[1]
+           for t, b in by_client.get((board[0], client_id), ())):
+        return False
+    return all(c == client_id for c in clients[at:])
 
 
 def upgrade() -> None:

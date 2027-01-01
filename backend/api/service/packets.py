@@ -21,7 +21,8 @@ from backend.logging_config import get_logger
 from backend.models.database import Client, ClientLeaguePoll, League, LeagueMembership, Packet
 from backend.schemas.packets import BINARY, PacketInfo, PacketListResponse, PacketUploadResponse
 from backend.services.games import LEAGUE_ID_REGEX, game_for_letter, nodelist_game
-from backend.services.league_utils import board_clients, board_hex, deliverable, parse_league_id
+from backend.services.league_utils import (QUARANTINED_HANDS_CHANGED, board_clients, board_hex,
+                                          deliverable, parse_league_id)
 from backend.services.packet_service import parse_packet_filename
 from backend.services import refused_uploads
 from backend.services.processing_service import find_file_case_insensitive
@@ -284,6 +285,18 @@ async def upload_packet(
         )
         for dest in provider.recipients(db, league, packet_info, hub)
     ]
+    # A pending BRE/FE packet grows under its name, so a rewrite carries what
+    # the last version held. If that version was queued for a board's last
+    # holder, the rewrite is not the new holder's either (#416 F13), as the
+    # collector rules for the hub's own game (F3).
+    if (provider.reuses_names and previous is not None and len(rows) == 1
+            and previous.dest_bbs_index.upper() == rows[0].dest_bbs_index.upper()
+            and not previous.is_downloaded and previous.downloaded_at is None
+            and previous.dest_client_id != rows[0].dest_client_id):
+        rows[0].has_error = True
+        rows[0].error_message = QUARANTINED_HANDS_CHANGED
+        logger.warning(f"{normalized_filename} rewrites a packet queued for board "
+                       f"{rows[0].dest_bbs_index}'s last holder: quarantined")
     # The newest row stands for the upload, as a retry finds it (`previous`).
     packet = rows[-1]
     db.add_all(rows)

@@ -271,3 +271,45 @@ def test_an_account_from_before_this_change_gets_a_generation_at_its_first_chang
     assert r.status_code == 200
     client.cookies.set(COOKIE_NAME, old, domain="testserver.local")
     assert client.get(f"{API}/auth/me").status_code == 401
+
+
+def test_logging_out_with_a_cookie_that_ran_out_in_transit_still_ends_the_session(hub, monkeypatch):
+    """F5: logout sent the original cookie just before it expired, and a
+    poll's renewal of it (same sid, still valid) was on its way."""
+    client, _, admin, *_ = hub
+    expiry = get_config().security.jwt_expiry_hours * HOUR
+    original = _session_at(monkeypatch, client, admin, issued_ago=expiry + 60)
+    claims = _claims(original)
+    assert claims["exp"] < time.time()
+    renewed = create_session_token(admin, auth_time=claims["auth_time"], sid=claims["sid"])
+    assert client.post(f"{API}/auth/logout").status_code == 200
+    client.cookies.set(COOKIE_NAME, renewed, domain="testserver.local")
+    assert client.get(f"{API}/auth/me").status_code == 401
+
+
+def test_a_logout_the_hub_cannot_record_still_clears_the_cookie_and_says_so(hub, monkeypatch):
+    """F4: a locked or full database made logout fail before the cookie went."""
+    from sqlalchemy.exc import OperationalError
+
+    import backend.api.management.auth as auth_api
+
+    def locked(*_a, **_k):
+        raise OperationalError("DELETE", {}, Exception("database is locked"))
+
+    client, _, admin, *_ = hub
+    _session_at(monkeypatch, client, admin, issued_ago=60)
+    monkeypatch.setattr(auth_api, "revoke_session", locked)
+    r = client.post(f"{API}/auth/logout")
+    assert r.status_code == 503 and "may still work elsewhere" in r.json()["detail"]
+    headers = [h for h in r.headers.get_list("set-cookie") if h.startswith(f"{COOKIE_NAME}=")]
+    assert headers and ('Max-Age=0' in headers[-1] or '=""' in headers[-1])
+
+
+def test_logging_out_with_a_forged_cookie_records_nothing(hub):
+    from backend.models.database import RevokedSession
+    client, db, *_ = hub
+    forged = jwt.encode({"sub": "admin", "type": "management", "sid": "x", "exp": 1},
+                        "not-the-secret", algorithm="HS256")
+    client.cookies.set(COOKIE_NAME, forged, domain="testserver.local")
+    assert client.post(f"{API}/auth/logout").status_code == 200
+    assert db.query(RevokedSession).count() == 0

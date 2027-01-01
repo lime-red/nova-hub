@@ -121,19 +121,23 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return encoded_jwt
 
 
-def verify_token(token: str) -> Optional[dict]:
+def verify_token(token: str, *, allow_expired: bool = False) -> Optional[dict]:
     """
     Verify and decode a JWT token
 
     Args:
         token: JWT token string
+        allow_expired: accept a token past its exp (its signature is still
+            checked). Only for logout, to revoke a session whose cookie ran
+            out in transit while a renewal of it was on its way (#412 F5).
 
     Returns:
         Decoded token payload or None if invalid
     """
     settings = get_jwt_settings()
     try:
-        payload = jwt.decode(token, settings["secret_key"], algorithms=[settings["algorithm"]])
+        payload = jwt.decode(token, settings["secret_key"], algorithms=[settings["algorithm"]],
+                             options={"verify_exp": not allow_expired})
         return payload
     except JWTError:
         return None

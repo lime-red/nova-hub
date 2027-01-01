@@ -12,7 +12,8 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.api.management.claim import public_url
@@ -128,10 +129,22 @@ async def logout(http_request: Request, response: Response, db: Session = Depend
     ```
     """
     token = http_request.cookies.get(COOKIE_NAME)
-    payload = verify_token(token) if token else None
-    if payload is not None and payload.get("type") == "management":
-        revoke_session(db, payload, token)
-        db.commit()
+    # An expired cookie is still revoked: a renewal of it may be on its way.
+    payload = verify_token(token, allow_expired=True) if token else None
+    try:
+        if payload is not None and payload.get("type") == "management":
+            revoke_session(db, payload, token)
+            db.commit()
+    except SQLAlchemyError:
+        # The cookie is cleared all the same; say that the session may live
+        # on elsewhere (another tab, a renewal in flight) until it expires.
+        db.rollback()
+        logger.exception("Could not record the end of a session at logout")
+        failed = JSONResponse(status_code=503, content={
+            "detail": "Signed out here, but the hub could not record it: the session "
+                      "may still work elsewhere until it expires."})
+        failed.delete_cookie(key=COOKIE_NAME)
+        return failed
     response.delete_cookie(key=COOKIE_NAME)
     return {"message": "Logged out successfully"}
 

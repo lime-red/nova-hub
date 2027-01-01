@@ -39,6 +39,7 @@ class IgnoredPacketInfo(BaseModel):
     duplicate_of: Optional[str] = None  # None: a file from an earlier run
     records: List[IgnoredRecord] = []
     reason: Optional[str] = None        # IB: why its game refused it, in its words
+    id: Optional[int] = None            # its packet row: what an admin dismisses (#417)
 
 
 def _ignored(g: "game_status.GameView") -> List[IgnoredPacketInfo]:
@@ -53,7 +54,7 @@ def _ignored(g: "game_status.GameView") -> List[IgnoredPacketInfo]:
         out.append(IgnoredPacketInfo(filename=i.filename, uploaded_at=_utc(i.uploaded_at),
                                      processed_at=_utc(i.processed_at), run_id=i.run_id,
                                      duplicate_of=i.duplicate_of, records=records,
-                                     reason=i.reason))
+                                     reason=i.reason, id=i.packet_id))
     return out
 
 

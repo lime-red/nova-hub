@@ -10,7 +10,7 @@ import ResetProgress from '@/components/ResetProgress.vue'
 import { apiError, gameResetApi, type IbGameState } from '@/services/api'
 
 const props = defineProps<{ leagueId: number; fullId: string }>()
-const emit = defineEmits<{ ordered: [] }>()
+const emit = defineEmits<{ ordered: []; discarded: [] }>()
 
 const state = ref<IbGameState | null>(null)
 const error = ref('')
@@ -20,6 +20,8 @@ const typed = ref('')
 const busy = ref(false)
 const orderError = ref('')
 const orderId = ref<number | null>(null)   // the order started here, shown until dismissed
+const discarding = ref<string | null>(null)
+const discardError = ref('')
 let timer: number | undefined
 
 const POLL_MS = 30_000
@@ -74,6 +76,24 @@ const REASONS: Record<string, string> = {
   rules: "States rules that are neither the league's nor, within a week of a change, the ones before.",
   signature: "Its sender's roster key did not verify it (or the next run will apply it).",
   unreadable: 'Not a packet at all.'
+}
+
+// Take a held packet out of the hub's game for good (#417). It is kept in
+// packets/discarded for the retention window, in case it was wanted after all.
+async function discard(file: string) {
+  if (!window.confirm(`Discard ${file}? The hub's game will never read it. ` +
+                      'A copy is kept in packets/discarded for the packet retention period.')) return
+  discarding.value = file
+  discardError.value = ''
+  try {
+    await gameResetApi.discardHeld(props.leagueId, file)
+    emit('discarded')   // Member Status said it was held (#420 F5)
+    await load()
+  } catch (e) {
+    discardError.value = apiError(e, `Could not discard ${file}`)
+  } finally {
+    discarding.value = null
+  }
 }
 
 function ask(kind: 'freeze' | 'thaw') {
@@ -285,11 +305,12 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <div class="section-head">
           <h4>Held packets <span class="text-muted small">({{ state.held.length }})</span></h4>
         </div>
+        <div v-if="discardError" class="alert alert-danger" role="alert">{{ discardError }}</div>
         <p v-if="!state.held.length" class="text-muted small">The hub is holding no packets.</p>
         <div v-else class="scroll">
           <table class="table">
             <thead>
-              <tr><th>File</th><th>From</th><th>Type</th><th>Why</th><th>Arrived</th><th>Deleted unread</th></tr>
+              <tr><th>File</th><th>From</th><th>Type</th><th>Why</th><th>Arrived</th><th>Deleted unread</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="h in state.held" :key="h.file">
@@ -303,6 +324,11 @@ onBeforeUnmount(() => window.clearInterval(timer))
                 </td>
                 <td :title="at(h.arrived)">{{ ago(h.arrived) }}</td>
                 <td>{{ at(h.expires) }}</td>
+                <td>
+                  <button class="btn btn-sm btn-secondary" :disabled="discarding !== null"
+                          :title="`Discard ${h.file} now rather than when it expires`"
+                          @click="discard(h.file)">{{ discarding === h.file ? 'Discarding…' : 'Discard' }}</button>
+                </td>
               </tr>
             </tbody>
           </table>

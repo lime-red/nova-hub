@@ -240,8 +240,17 @@ def test_a_rewrite_of_mail_queued_for_a_boards_last_holder_is_quarantined(hub, m
     db.expire_all()
     newest = db.query(Packet).filter(Packet.filename == "555B0203.001") \
         .order_by(Packet.id.desc()).first()
-    assert newest.dest_client_id == second.id
+    assert newest.dest_client_id is None
     assert newest.has_error is True and "changed hands" in newest.error_message
+    # and the rewrite after that is no more the new holder's than this one
+    r = client.put(f"{PACKETS}/555B0203.001",
+                   content=b"records for first, and more, and more", headers=headers)
+    assert r.status_code in (200, 201), r.text
+    db.expire_all()
+    rows = db.query(Packet).filter(Packet.filename == "555B0203.001").all()
+    assert len(rows) == 3
+    assert all(p.has_error for p in rows)
+    assert not any(p.dest_client_id == second.id for p in rows)
 
 
 def test_a_rewrite_for_the_same_holder_is_not_quarantined(hub, monkeypatch):

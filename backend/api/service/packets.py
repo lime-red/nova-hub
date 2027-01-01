@@ -295,6 +295,9 @@ async def upload_packet(
             and previous.dest_client_id != rows[0].dest_client_id):
         rows[0].has_error = True
         rows[0].error_message = QUARANTINED_HANDS_CHANGED
+        # No one's: owned by the new holder, the next rewrite would compare
+        # that holder with itself and go through (#416 F13, re-review 3).
+        rows[0].dest_client_id = None
         logger.warning(f"{normalized_filename} rewrites a packet queued for board "
                        f"{rows[0].dest_bbs_index}'s last holder: quarantined")
     # The newest row stands for the upload, as a retry finds it (`previous`).

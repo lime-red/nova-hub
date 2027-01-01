@@ -20,21 +20,25 @@ class WaitingPacketInfo(BaseModel):
 
 
 class IgnoredRecord(BaseModel):
-    """One record of an ignored file, as a transcript lists it."""
+    """BRE, FE: one record of an ignored file, as a transcript lists it.
+    IB: one section of a refused packet, and how many entries it held."""
     type: str
-    src: int
-    dst: int
-    size: int
+    src: Optional[int] = None
+    dst: Optional[int] = None
+    size: Optional[int] = None
+    count: Optional[int] = None
 
 
 class IgnoredPacketInfo(BaseModel):
-    """A packet the hub's own BRE or FE threw away as a duplicate (#402)."""
+    """A packet the hub's own game threw away: BRE or FE as a duplicate (#402),
+    IB refused, with its reason (#407)."""
     filename: str
     uploaded_at: Optional[datetime] = None
     processed_at: Optional[datetime] = None
     run_id: Optional[int] = None
     duplicate_of: Optional[str] = None  # None: a file from an earlier run
     records: List[IgnoredRecord] = []
+    reason: Optional[str] = None        # IB: why its game refused it, in its words
 
 
 def _ignored(g: "game_status.GameView") -> List[IgnoredPacketInfo]:
@@ -48,7 +52,8 @@ def _ignored(g: "game_status.GameView") -> List[IgnoredPacketInfo]:
                 continue
         out.append(IgnoredPacketInfo(filename=i.filename, uploaded_at=_utc(i.uploaded_at),
                                      processed_at=_utc(i.processed_at), run_id=i.run_id,
-                                     duplicate_of=i.duplicate_of, records=records))
+                                     duplicate_of=i.duplicate_of, records=records,
+                                     reason=i.reason))
     return out
 
 
@@ -80,7 +85,8 @@ class GameViewInfo(BaseModel):
     protocol_held: bool = False  # held for a protocol the hub's build cannot read
     round_trip_days: Optional[float] = None  # the game's average packet round trip
     round_trip_seen: Optional[datetime] = None  # when its last probe came home
-    # BRE, FE: its packets the hub's game ignored as duplicates lately, newest first.
+    # Its packets the hub's game threw away lately, newest first: BRE and FE
+    # as duplicates, IB refused with a reason.
     ignored: List[IgnoredPacketInfo] = []
 
 

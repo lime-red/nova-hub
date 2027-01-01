@@ -3114,7 +3114,7 @@
         "type": "object"
       },
       "IgnoredPacketInfo": {
-        "description": "A packet the hub's own BRE or FE threw away as a duplicate (#402).",
+        "description": "A packet the hub's own game threw away: BRE or FE as a duplicate (#402),\nIB refused, with its reason (#407).",
         "properties": {
           "duplicate_of": {
             "anyOf": [
@@ -3142,6 +3142,17 @@
               }
             ],
             "title": "Processed At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "records": {
             "default": [],
@@ -3182,19 +3193,51 @@
         "type": "object"
       },
       "IgnoredRecord": {
-        "description": "One record of an ignored file, as a transcript lists it.",
+        "description": "BRE, FE: one record of an ignored file, as a transcript lists it.\nIB: one section of a refused packet, and how many entries it held.",
         "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
           "dst": {
-            "title": "Dst",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst"
           },
           "size": {
-            "title": "Size",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "src": {
-            "title": "Src",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src"
           },
           "type": {
             "title": "Type",
@@ -3202,10 +3245,7 @@
           }
         },
         "required": [
-          "type",
-          "src",
-          "dst",
-          "size"
+          "type"
         ],
         "title": "IgnoredRecord",
         "type": "object"

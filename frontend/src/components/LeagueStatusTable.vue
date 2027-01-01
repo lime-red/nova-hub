@@ -171,7 +171,11 @@ function roundTrip(days: number): string {
                 What <span class="font-mono">{{ p.filename }}</span> held
                 <span v-if="p.run_id">(<router-link :to="`/processing/${p.run_id}`">run #{{ p.run_id }}</router-link>)</span>
               </summary>
-              <div>
+              <div v-if="p.reason">
+                {{ p.reason }}
+                <span v-if="p.processed_at" :title="at(p.processed_at)">({{ ago(p.processed_at) }})</span>
+              </div>
+              <div v-else>
                 Ignored as a duplicate of
                 <span v-if="p.duplicate_of" class="font-mono">{{ p.duplicate_of }}</span>
                 <span v-else>a file the game had already read</span>
@@ -180,8 +184,9 @@ function roundTrip(days: number): string {
               <table class="ignored-records">
                 <tr v-for="(rec, n) in p.records" :key="n">
                   <td>{{ rec.type }}</td>
-                  <td class="font-mono">{{ rec.src }}&rarr;{{ rec.dst }}</td>
-                  <td class="font-mono text-right">{{ rec.size }} bytes</td>
+                  <td v-if="rec.src != null" class="font-mono">{{ rec.src }}&rarr;{{ rec.dst }}</td>
+                  <td v-if="rec.size != null" class="font-mono text-right">{{ rec.size }} bytes</td>
+                  <td v-else-if="rec.count != null" class="font-mono text-right">&times;{{ rec.count }}</td>
                 </tr>
               </table>
             </details>

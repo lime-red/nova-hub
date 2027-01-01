@@ -43,6 +43,7 @@ from typing import Optional
 
 from backend.core.clock import utcnow
 from backend.models.database import Client, League, LeagueMembership, Packet
+from backend.services import game_refused
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter
 from backend.services.league_games import league_game
@@ -179,6 +180,7 @@ class ImmortalBaronsProvider(GameProvider):
             by_name[packet.filename].append(packet)
 
         delivered = []
+        handed = []         # (the hub's row, the bytes the game was given)
         for name, rows in by_name.items():
             src = hub_inbound / name
             if not src.is_file():
@@ -192,11 +194,24 @@ class ImmortalBaronsProvider(GameProvider):
                                  f"neither was changed")
                 else:
                     delivered.append(dest)
+                    try:
+                        handed.append((next(r for r in rows if r.dest_bbs_index == hub),
+                                       dest.read_bytes()))
+                    except OSError:
+                        pass
             if any(r.dest_bbs_index != hub for r in rows):
                 outcome = place_without_overwrite(src, hub_outbound / name, move=False)
                 if outcome == "collision":
                     logger.error(f"{hub_outbound / name} already holds a different packet "
                                  f"under this name; the members are not sent this one")
+
+        # The roster the game runs with, read before it runs: a rename after
+        # the run must not count against a packet the game took.
+        try:
+            roster = (data / game_for_letter(league.game_type).nodes_file).read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            roster = None
 
         argv = [str(install.binary), *install.ib_args]
         timeout = install.timeout
@@ -209,6 +224,7 @@ class ImmortalBaronsProvider(GameProvider):
         # after applying the rest and writing its outbox. So what it took is
         # marked taken and what it wrote is delivered either way, and the run is
         # still reported failed, which is the alarm the game meant to raise.
+        self._find_refused(league, run_id, result.get("output"), handed, roster)
         for name, rows in by_name.items():
             for r in rows:
                 r.processed_at = utcnow()
@@ -235,6 +251,22 @@ class ImmortalBaronsProvider(GameProvider):
             )
         service._unconsumed_count += len(unconsumed)
         return result
+
+    @staticmethod
+    def _find_refused(league: League, run_id: int, output: Optional[str], handed: list,
+                      roster: Optional[str]) -> None:
+        """Mark what the game refused (game_refused, #407). Never fatal: the
+        run's own outcome stands whatever this finds."""
+        try:
+            refused = game_refused.find(output, handed, roster)
+            game_refused.mark(refused, run_id)
+        except Exception as e:
+            logger.warning(f"Could not tell which packets Immortal Barons {league.full_id} "
+                           f"refused: {e}")
+            return
+        for r in refused:
+            logger.warning(f"Immortal Barons {league.full_id} refused {r.packet.filename}: "
+                           f"{r.reason}")
 
     def outbound_dir(self, service, league: League) -> Optional[Path]:
         paths = self._paths(service.config, league)

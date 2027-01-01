@@ -64,6 +64,7 @@ STATES = {
     "held": "Hub is holding its packets",
     "below_min": "Below the league's minimum version",
     "packet_ignored": "Hub game ignored a packet from it",
+    "packet_refused": "Hub game refused a packet from it",
     "game_silent": "Hub game has not heard from it",
     "rules_pending": "Updated; waiting for the hub's next packet",
     "other_rules": "Ruleset differs from the league's",
@@ -208,8 +209,9 @@ class GameView:
     protocol_held: bool = False
     round_trip_days: Optional[float] = None
     round_trip_seen: Optional[dt.datetime] = None
-    # BRE, FE: the board's packets the hub's game threw away as duplicates
-    # within IGNORED_WINDOW, newest first (game_ignored, #402).
+    # The board's packets the hub's game threw away within IGNORED_WINDOW,
+    # newest first: BRE and FE as duplicates (game_ignored, #402), IB refused
+    # with a reason (game_refused, #407).
     ignored: List["IgnoredPacket"] = field(default_factory=list)
 
 
@@ -221,6 +223,7 @@ class IgnoredPacket:
     run_id: Optional[int]
     duplicate_of: Optional[str]           # None: a file from an earlier run
     records: List[dict] = field(default_factory=list)   # [{type, src, dst, size}]
+    reason: Optional[str] = None          # IB: why its game refused it, in its words
 
 
 @dataclass
@@ -531,8 +534,21 @@ def _state(s: LeagueStatus, now: dt.datetime, since: Optional[dt.datetime],
     return game_state(s, is_hub)
 
 
+def refused_detail(g: GameView) -> str:
+    """The newest refused packet and what IB said of it."""
+    newest = next(i for i in g.ignored if i.reason)
+    text = (f"{newest.filename} was refused"
+            + (f" {newest.processed_at:%Y-%m-%d %H:%M} UTC" if newest.processed_at else "")
+            + f": {newest.reason}")
+    if len(g.ignored) > 1:
+        text += f" And {len(g.ignored) - 1} more in {IGNORED_WINDOW.days} days."
+    return text
+
+
 def ignored_detail(g: GameView) -> str:
     """The newest ignored packet, what it held, and what it was taken for."""
+    if g.ignored[0].reason:
+        return refused_detail(g)
     newest = g.ignored[0]
     kinds = list(dict.fromkeys(r.get("type") for r in newest.records if r.get("type")))
     text = (f"{newest.filename}" + (f" ({', '.join(kinds)})" if kinds else "")
@@ -558,7 +574,7 @@ def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
         if ib_hub_game.below(g.version, g.min_version):
             return "below_min", f"{g.version}, league requires {g.min_version}"
     if g is not None and not is_hub and g.ignored:
-        return "packet_ignored", ignored_detail(g)
+        return ("packet_refused" if g.ignored[0].reason else "packet_ignored"), ignored_detail(g)
     if g is not None and not is_hub:
         if not g.heard:
             return "game_silent", ("no recons received" if g.source == "bbsinfo"
@@ -634,7 +650,7 @@ def _ignored(db: Session, league_ids: List[int], now: dt.datetime
     for p in rows:
         out.setdefault((p.league_id, p.source_bbs_index), []).append(IgnoredPacket(
             p.filename, p.uploaded_at, p.processed_at, p.game_ignored_run_id,
-            p.game_duplicate_of, records_of(p)))
+            p.game_duplicate_of, records_of(p), p.game_ignored_reason))
     return out
 
 
@@ -661,7 +677,7 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
     hub = _hex(hub_index)
     games = hub_games(db, {l.id: l for _, l, _ in pairs}.values(), hub, data_dir, config)
     listings = _latest_listings(db, sorted({l.id for _, l, _ in pairs if l.game_type != "I"}))
-    ignored = _ignored(db, sorted({l.id for _, l, _ in pairs if l.game_type != "I"}), now)
+    ignored = _ignored(db, sorted({l.id for _, l, _ in pairs}), now)
     last_polls = dict(db.query(ClientLeaguePoll.client_id, func.max(ClientLeaguePoll.last_poll_at))
                       .filter(ClientLeaguePoll.client_id.in_({c.id for c, _, _ in pairs}))
                       .group_by(ClientLeaguePoll.client_id).all())
@@ -680,6 +696,11 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
             _fill_uploaded(db, s, board)
             if league.game_type == "I":
                 s.game = _ib_view(db, league, board, hub, data_dir, games.get(league.id))
+                lost = [] if is_hub else ignored.get((league.id, board), [])
+                if s.game is None and lost:
+                    s.game = GameView(source="timecheck")
+                if s.game is not None:
+                    s.game.ignored = lost
             else:
                 s.game = _sr_view(listings, league, index, hub_index)
                 if not is_hub:

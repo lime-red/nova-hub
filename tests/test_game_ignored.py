@@ -263,7 +263,8 @@ def test_the_league_page_lists_what_the_ignored_packet_held(world):
     rows = w.http.get(f"/management/api/v1/leagues/{w.bre.id}/member-status").json()["rows"]
     alpha = next(r for r in rows if r["bbs_name"] == "Alpha")
     assert alpha["game"]["ignored"][0]["filename"] == "555B0201.001"
-    assert alpha["game"]["ignored"][0]["records"][1] == {
+    record = alpha["game"]["ignored"][0]["records"][1]
+    assert {k: v for k, v in record.items() if v is not None} == {
         "type": "Routing List", "src": 2, "dst": 1, "size": 257}
 
 

@@ -26,6 +26,7 @@ from backend.core.security import (
     create_access_token,
     create_session_response,
     create_session_token,
+    set_session_cookie,
     get_current_user,
     get_password_hash,
     validate_password,
@@ -100,17 +101,7 @@ async def login(
     user.last_login = utcnow()
     db.commit()
 
-    config = get_config()
-    # Create session token and set cookie
-    token = create_session_token(user.username)
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=config.security.cookie_secure,
-        samesite="lax",
-        max_age=config.security.jwt_expiry_hours * 3600,
-    )
+    set_session_cookie(response, create_session_token(user.username))
 
     logger.info(f"User {user.username} logged in")
 

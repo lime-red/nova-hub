@@ -7,6 +7,7 @@ one with its Routing List. These tests rebuild that with made-up packets: the
 real ones carry board names and players' messages.
 """
 import datetime as dt
+import hashlib
 import json
 import struct
 from pathlib import Path
@@ -150,6 +151,7 @@ async def test_a_run_marks_what_its_game_ignored(tmp_path, monkeypatch):
     packets = []
     for p, content in handed():
         (data / "packets" / "inbound" / p.filename).write_bytes(content)
+        p.checksum = p.checksum or hashlib.sha256(content).hexdigest()
         p.dest_bbs_index = HUB
         packets.append(p)
 
@@ -191,6 +193,7 @@ async def test_a_file_the_game_never_took_is_not_called_ignored(tmp_path, monkey
     packets = []
     for p, content in handed():
         (data / "packets" / "inbound" / p.filename).write_bytes(content)
+        p.checksum = p.checksum or hashlib.sha256(content).hexdigest()
         p.dest_bbs_index = HUB
         packets.append(p)
 
@@ -351,6 +354,7 @@ async def _run(tmp_path, monkeypatch, packets_and_files, consume=True, collect=N
     for p, content in packets_and_files:
         if content is not None:
             (data / "packets" / "inbound" / p.filename).write_bytes(content)
+            p.checksum = p.checksum or hashlib.sha256(content).hexdigest()
         p.dest_bbs_index = HUB
 
     async def bre(_install):

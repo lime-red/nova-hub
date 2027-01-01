@@ -173,6 +173,12 @@ def publish_nodelist(db, data_dir, league: League, game, path: Path) -> int:
             existing.is_processed = True
             existing.is_downloaded = False
             existing.downloaded_at = None
+            # The board's holder now: the index may have changed hands (#409).
+            existing.dest_client_id = membership.client_id
+            # A fresh nodelist for whoever holds the board now: any quarantine
+            # was the last holder's unread copy's (#416 F9).
+            existing.has_error = False
+            existing.error_message = None
             logger.debug(f"Updated existing nodelist packet for BBS {dest}")
         else:
             db.add(Packet(

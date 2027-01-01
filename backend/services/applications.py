@@ -365,6 +365,9 @@ def _grant(db: Session, client: Client, grant: Grant) -> LeagueMembership:
     if membership is None:
         membership = LeagueMembership(league_id=league.id, client_id=client.id)
         db.add(membership)
+    else:
+        from backend.services.league_utils import quarantine_deliveries
+        quarantine_deliveries(db, membership, grant.bbs_index)     # #416 F7
     membership.is_active = True
     membership.bbs_index = grant.bbs_index
     membership.ftn_address = address

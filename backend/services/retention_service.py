@@ -70,6 +70,7 @@ from sqlalchemy import func, text
 from backend.core.clock import utcnow
 from backend.logging_config import get_logger
 from backend.services import discarded_packets, refused_uploads
+from backend.services.league_utils import deliverable
 from backend.models.database import (
     AttackSighting,
     GameReset,
@@ -419,10 +420,14 @@ class RetentionService:
                     continue
                 if stat.st_mtime >= cutoff_ts:
                     continue
+                # Only a board that can still collect it keeps it: a row with
+                # no owner, or quarantined, never will be (#416 F7).
                 if sub == ("packets", "outbound") and self.db.query(Packet.id).filter(
                         Packet.filename == entry.name.upper(),
                         Packet.dest_bbs_index != self.hub,
-                        Packet.downloaded_at.is_(None)).first():
+                        Packet.downloaded_at.is_(None),
+                        Packet.dest_client_id.isnot(None),
+                        deliverable()).first():
                     continue
                 aged.append(entry)
                 total += stat.st_size
@@ -452,8 +457,12 @@ class RetentionService:
 
         letters = [g.letter for g in self._expiring_games()]
         leagues = self.db.query(League.id).filter(League.game_type.in_(letters))
-        delivered = Packet.downloaded_at.isnot(None) | (
-            (Packet.dest_bbs_index == self.hub) & Packet.processed_at.isnot(None))
+        # Delivered, or never will be: quarantined, or made with no board to
+        # collect it (#416 F7).
+        delivered = (Packet.downloaded_at.isnot(None)
+                     | ((Packet.dest_bbs_index == self.hub) & Packet.processed_at.isnot(None))
+                     | (Packet.processed_at.isnot(None)
+                        & (Packet.dest_client_id.is_(None) | (Packet.has_error == True))))  # noqa: E712
         q = self.db.query(Packet.id).filter(
             Packet.league_id.in_(leagues.scalar_subquery()),
             Packet.uploaded_at < cutoff,

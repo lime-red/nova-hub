@@ -9,6 +9,7 @@ nodes file.
 """
 
 import hashlib
+import os
 import shutil
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from backend.models.database import League, Packet, ProcessingRunFile
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter, nodelist_game
 from backend.services.league_games import league_game
+from backend.services.league_utils import QUARANTINED_HANDS_CHANGED, board_clients
 from backend.services.packet_service import parse_packet_filename
 from backend.services.providers.base import (
     GameProvider, hub_hex, logger, publish_nodelist, quarantine,
@@ -67,6 +69,7 @@ class SRGamesProvider(GameProvider):
         # Hub packet directories (where packets arrive/depart for the hub)
         hub_inbound_dir = Path(data_dir) / "packets" / "inbound"
         hub_outbound_dir = Path(data_dir) / "packets" / "outbound"
+        hub_processed_dir = Path(data_dir) / "packets" / "processed"
 
         # Game processing directories (where BRE/FE looks for packets)
         install = league_game(service.config, league)
@@ -75,6 +78,45 @@ class SRGamesProvider(GameProvider):
         game_inbound_dir, game_outbound_dir = install.inbound, install.outbound
         game_inbound_dir.mkdir(parents=True, exist_ok=True)
         game_outbound_dir.mkdir(parents=True, exist_ok=True)
+
+        # #406: each upload this batch hands the game is first moved out of hub
+        # inbound into a folder of this run's own, and archived from there. An
+        # upload arriving under the same name while the game runs lands in a
+        # fresh inbound file, for the next batch, instead of being archived as
+        # though this one had processed it. What isn't archived goes back.
+        claim_dir = Path(data_dir) / "packets" / "claimed" / str(run_id)
+        claimed: dict = {}
+        claimed_sums: dict = {}      # name -> sha256 of the claimed file
+        replaced: set = set()        # names whose file is a later upload's
+        # Only the bytes of a row in this batch are this batch's: an upload
+        # that took the name after the batch was read is the next one's, and
+        # goes back (#416 F5).
+        wanted: dict = {}
+        for p in packets:
+            wanted.setdefault(p.filename.upper(), set()).add(p.checksum)
+
+        def claim(filename: str) -> Optional[Path]:
+            name = filename.upper()
+            held = claimed.get(name)
+            if held is not None and held.exists():
+                return held
+            src = _find(hub_inbound_dir, filename)
+            if src is None:
+                return None
+            claim_dir.mkdir(parents=True, exist_ok=True)
+            dst = claim_dir / src.name
+            os.replace(src, dst)
+            try:
+                digest = hashlib.sha256(dst.read_bytes()).hexdigest()
+            except OSError:
+                digest = None
+            if digest is None or digest not in wanted.get(name, ()):
+                replaced.add(name)
+                self._unclaim({name: dst}, claim_dir, hub_inbound_dir, hub_processed_dir)
+                return None
+            claimed[name] = dst
+            claimed_sums[name] = digest
+            return dst
 
         try:
             # Step 1: Copy packets from hub inbound to game inbound (case-insensitive)
@@ -85,7 +127,7 @@ class SRGamesProvider(GameProvider):
             # with the row whose checksum it matches, the newest if several.
             handed = {}
             for packet in packets:
-                src = _find(hub_inbound_dir, packet.filename)
+                src = claim(packet.filename)
 
                 if src:
                     dst = game_inbound_dir / packet.filename
@@ -123,34 +165,75 @@ class SRGamesProvider(GameProvider):
                                 if not path.exists()])
 
             # Step 3: Mark packets as processed and archive (case-insensitive)
-            hub_processed_dir = Path(data_dir) / "packets" / "processed"
             hub_processed_dir.mkdir(parents=True, exist_ok=True)
             hub_outbound_dir.mkdir(parents=True, exist_ok=True)
 
             # As packet rows store a board: "10" in config is 0A here (#378).
             hub_index = hub_hex(service.config)
 
+            archived: set = set()
             for packet in packets:
                 packet.processed_at = utcnow()
                 packet.is_processed = True
+                name = packet.filename.upper()
 
-                # Archive - move from hub inbound to hub processed
-                src = _find(hub_inbound_dir, packet.filename)
+                # Archive - move this batch's claimed copy to hub processed.
+                # Only for the row those bytes are: a row whose file a later
+                # upload replaced, or that was lost, is routed nowhere and
+                # says so (#416 F5).
+                if claimed_sums.get(name) != packet.checksum:
+                    packet.has_error = True
+                    packet.error_message = (
+                        "a later upload under its name replaced its file before the "
+                        "hub's game read it" if name in claimed_sums or name in replaced else
+                        "its file was not in hub inbound when the hub's game ran")
+                    logger.warning(f"{packet.filename} (row {packet.id}): {packet.error_message}")
+                    continue
+                if name in archived:
+                    continue      # the same bytes, already routed
+                src = claimed.get(name)
+                if src is None or not src.exists():
+                    # Claimed and matched, then gone: never a delivery (#416 F10).
+                    packet.has_error = True
+                    packet.error_message = "its claimed file vanished before it was archived"
+                    logger.error(f"{packet.filename} (row {packet.id}): {packet.error_message}")
+                    continue
 
                 if src:
                     # If direct routed (not for hub), copy to outbound first
-                    if packet.dest_bbs_index != hub_index:
+                    # Not a quarantined one: it is no board's to collect (#416 F13).
+                    if packet.dest_bbs_index != hub_index and not packet.has_error:
                         dst_outbound = hub_outbound_dir / src.name
                         shutil.copy2(src, dst_outbound)
                         logger.info(f"Direct routed packet {src.name} copied to outbound for BBS {packet.dest_bbs_index}")
+                        # The file is this row's now: an older unread version
+                        # for the same board can never be served (#416 F14).
+                        service.db.query(Packet).filter(
+                            Packet.league_id == packet.league_id,
+                            Packet.filename == packet.filename,
+                            Packet.dest_client_id == packet.dest_client_id,
+                            Packet.id < packet.id,
+                            Packet.processed_at.isnot(None),
+                            Packet.downloaded_at.is_(None),
+                            Packet.checksum != packet.checksum,
+                        ).update({Packet.has_error: True,
+                                  Packet.error_message: "superseded by a newer version of the packet"},
+                                 synchronize_session=False)
 
+                    # A copy: the claim stays until the rows are committed, so
+                    # a hub that stops before the commit still has it to put
+                    # back (#416 F11).
                     dst = hub_processed_dir / src.name
-                    src.rename(dst)
+                    shutil.copy2(src, dst)
+                    archived.add(name)
                     logger.info(f"Archived to hub processed: {src.name}")
-                else:
-                    logger.warning(f"Could not find file in hub inbound to archive: {packet.filename}")
 
             service.db.commit()
+            for name in archived:
+                try:
+                    claimed[name].unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.error(f"Could not remove the claim of {name} after archiving it: {exc}")
 
             # Step 4: Collect outbound packets from game outbound directory
             await service.collect_outbound_packets(league, run_id, game_outbound_dir)
@@ -187,8 +270,101 @@ class SRGamesProvider(GameProvider):
             return dosemu_result
 
         except Exception as e:
+            # Nothing half done may reach the run's own commit: rows marked
+            # processed whose files go back to inbound would never run (#416 F15).
+            try:
+                service.db.rollback()
+            except Exception as exc:
+                logger.error(f"Could not roll back after {game_type} failed: {exc}")
             logger.error(f"Error processing {game_type}: {e}")
             return {"status": "error", "error": str(e)}
+        finally:
+            self._unclaim(claimed, claim_dir, hub_inbound_dir, hub_processed_dir)
+
+    @staticmethod
+    def _unclaim(claimed: dict, claim_dir: Path, inbound: Path, processed: Path) -> None:
+        """Put back in hub inbound what this batch claimed and didn't archive
+        (the game failed, or the run stopped), for the next batch. If a newer
+        upload has taken the name meanwhile, the claimed copy goes to hub
+        processed beside it, renamed, so neither is lost. Never raises."""
+        for path in claimed.values():
+            try:
+                if not path.exists():
+                    continue
+                if _find(inbound, path.name) is None:
+                    # Create-if-absent, never an overwriting rename: an upload
+                    # may publish the name between the look and the move
+                    # (#416 F6), and the newer file wins.
+                    try:
+                        os.link(path, inbound / path.name)
+                    except FileExistsError:
+                        pass
+                    else:
+                        path.unlink()
+                        continue
+                processed.mkdir(parents=True, exist_ok=True)
+                kept = processed / f"{path.name}.superseded-{claim_dir.name}"
+                os.replace(path, kept)
+                logger.warning(f"{path.name}: a newer upload took its name while the run "
+                               f"that claimed it failed; the older copy is kept as {kept}")
+            except OSError as exc:
+                logger.error(f"Could not put back {path} after the run: {exc}")
+        try:
+            claim_dir.rmdir()
+        except OSError:
+            pass
+
+    @staticmethod
+    def committed_in(db):
+        """For recover_claims: a claim is already archived when a processed
+        row has its name and bytes and no pending row does. A pending row
+        wins: the same packet sent again after an older copy was processed
+        still needs its file (#416 F12)."""
+        def committed(name, digest) -> bool:
+            matching = db.query(Packet.id).filter(
+                Packet.filename == name, Packet.checksum == digest)
+            if matching.filter(Packet.processed_at.is_(None)).first() is not None:
+                return False
+            return matching.filter(Packet.processed_at.isnot(None)).first() is not None
+        return committed
+
+    @classmethod
+    def recover_claims(cls, data_dir, committed=None) -> int:
+        """At startup, before any run: put back what runs claimed and never
+        archived or returned (the hub stopped mid-run, #416 F4), so the next
+        run finds it. A claim whose run committed it already (the hub stopped
+        between the commit and removing the claim, F11) is only removed: it is
+        archived. `committed(name, sha256)` says which those are. Returns the
+        files looked at. Never raises."""
+        root = Path(data_dir) / "packets"
+        claims = root / "claimed"
+        seen = 0
+        try:
+            folders = [f for f in claims.iterdir() if f.is_dir() and not f.is_symlink()]
+        except OSError:
+            return 0
+        for folder in folders:
+            try:
+                files = {p.name.upper(): p for p in folder.iterdir()
+                         if p.is_file() and not p.is_symlink()}
+            except OSError as exc:
+                logger.error(f"Could not read abandoned claims in {folder}: {exc}")
+                continue
+            for key, path in list(files.items()):
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    if committed is not None and committed(path.name.upper(), digest):
+                        path.unlink()
+                        del files[key]
+                except Exception as exc:
+                    logger.error(f"Could not check the abandoned claim {path}: {exc}")
+            if files:
+                logger.warning(f"Putting back {len(files)} file(s) claimed by run "
+                               f"{folder.name}, which never finished")
+            seen += len(files)
+            (root / "inbound").mkdir(parents=True, exist_ok=True)
+            cls._unclaim(files, folder, root / "inbound", root / "processed")
+        return seen
 
     @staticmethod
     def _find_ignored(league: League, run_id: int, output: str, consumed: list) -> None:
@@ -372,19 +548,6 @@ class SRGamesProvider(GameProvider):
                 hub_outbound_dir = Path(data_dir) / "packets" / "outbound"
                 hub_outbound_dir.mkdir(parents=True, exist_ok=True)
 
-                # Check for case-insensitive duplicate in destination
-                existing_file = _find(hub_outbound_dir, normalized_filename)
-                if existing_file:
-                    # Overwrite old file (sequence wraparound case)
-                    existing_file.unlink()
-                    logger.debug(f"Overwriting old outbound file: {existing_file.name}")
-
-                dest = hub_outbound_dir / normalized_filename
-                # shutil.move, not Path.rename: the game folder and the hub's
-                # data dir are separate paths in config and need not share a
-                # filesystem. rename() raises EXDEV when they don't.
-                shutil.move(str(packet_file), str(dest))
-
                 # The newest row under this name. Still pending: BRE has rewritten
                 # that same packet in place (it grows under a stable name), so
                 # update it. Already downloaded: the sequence number has wrapped and
@@ -401,12 +564,39 @@ class SRGamesProvider(GameProvider):
                 if existing is not None and (existing.is_downloaded
                                              or existing.downloaded_at is not None):
                     existing = None
+                holder = board_clients(service.db, target.id).get(
+                    packet_info["dest_bbs_index"].upper())
+                # A rewrite carries what was pending for the row's owner. If the
+                # board changed hands meanwhile, it is neither the owner's to
+                # have (it left) nor the new holder's: keep it out of outbound,
+                # and the old row out of every queue (#416 F3).
+                if existing is not None and existing.dest_client_id != holder:
+                    existing.has_error = True
+                    existing.error_message = QUARANTINED_HANDS_CHANGED
+                    service.db.commit()
+                    quarantine(service, league, run_id, packet_file,
+                               f"{QUARANTINED_HANDS_CHANGED} (row {existing.id})")
+                    continue
+
+                # Check for case-insensitive duplicate in destination
+                existing_file = _find(hub_outbound_dir, normalized_filename)
+                if existing_file:
+                    # Overwrite old file (sequence wraparound case)
+                    existing_file.unlink()
+                    logger.debug(f"Overwriting old outbound file: {existing_file.name}")
+
+                dest = hub_outbound_dir / normalized_filename
+                # shutil.move, not Path.rename: the game folder and the hub's
+                # data dir are separate paths in config and need not share a
+                # filesystem. rename() raises EXDEV when they don't.
+                shutil.move(str(packet_file), str(dest))
 
                 if existing:
                     # Update the pending packet with its rewritten contents
                     existing.source_bbs_index = packet_info["source_bbs_index"]
                     existing.dest_bbs_index = packet_info["dest_bbs_index"]
                     existing.sequence_number = packet_info["sequence_number"]
+                    # Its owner stays: the check above made sure it still holds the board.
                     existing.file_size = len(content)
                     existing.checksum = file_hash
                     existing.processing_run_id = run_id
@@ -423,6 +613,7 @@ class SRGamesProvider(GameProvider):
                         source_bbs_index=packet_info["source_bbs_index"],
                         dest_bbs_index=packet_info["dest_bbs_index"],
                         sequence_number=packet_info["sequence_number"],
+                        dest_client_id=holder,
                         file_size=len(content),
                         checksum=file_hash,
                         processing_run_id=run_id,

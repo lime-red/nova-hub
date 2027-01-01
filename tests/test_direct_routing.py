@@ -1,4 +1,5 @@
 
+import hashlib
 import pytest
 import shutil
 from pathlib import Path
@@ -57,6 +58,8 @@ async def test_process_direct_routing(mock_db, mock_config, tmp_path, monkeypatc
     packet.source_bbs_index = SENDER_INDEX
     packet.dest_bbs_index = RECEIVER_INDEX
     packet.processed_at = None
+    packet.has_error = False
+    packet.checksum = hashlib.sha256(b"test packet content").hexdigest()
     
     league = MagicMock(spec=League)
     league.id = 1

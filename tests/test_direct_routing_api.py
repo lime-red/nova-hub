@@ -1,3 +1,4 @@
+import hashlib
 import sys
 
 from pathlib import Path
@@ -135,10 +136,12 @@ def test_download_direct_routed_packet(api_client, tmp_path):
             league_id=league.id,
             source_bbs_index="02",
             dest_bbs_index="03",
+            dest_client_id=hub_client.id,    # the board's holder when it was made (#409)
             sequence_number=1,
             file_size=len(content),
-            checksum="hash",
+            checksum=hashlib.sha256(content).hexdigest(),
             is_processed=True,
+            processed_at=utcnow(),
             uploaded_at=utcnow(),
         )
         db.add(packet)
@@ -197,8 +200,9 @@ def test_download_unauthorized_packet(api_client, tmp_path):
             dest_bbs_index="04",
             sequence_number=1,
             file_size=len(content),
-            checksum="hash",
+            checksum=hashlib.sha256(content).hexdigest(),
             is_processed=True,
+            processed_at=utcnow(),
             uploaded_at=utcnow(),
         )
         db.add(packet)

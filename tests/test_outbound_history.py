@@ -93,3 +93,31 @@ def test_a_row_with_a_download_time_is_taken_even_without_the_flag(db, hub):
     old, new = hub("results_late_901b0102.004")
     assert old.id == first.id and old.downloaded_at == datetime(2026, 1, 11, 3, 33)
     assert new.downloaded_at is None
+
+
+def test_a_rewrite_after_the_board_changed_hands_goes_to_no_one(db, hub, tmp_path):
+    """#416 F3: a rewrite carries what was pending for the last holder. It
+    isn't the new holder's, so it stays out of outbound, and the old row
+    leaves every queue; the first file and row are left as they were."""
+    from backend.models.database import Client, LeagueMembership
+    league = db.query(League).filter(League.league_id == "901").one()
+    old = Client(client_id="old", client_secret="x", bbs_name="Old")
+    new = Client(client_id="new", client_secret="x", bbs_name="New")
+    db.add_all([old, new])
+    db.commit()
+    db.add(LeagueMembership(client_id=old.id, league_id=league.id, bbs_index=2))
+    db.commit()
+    first, = hub("results_901b0102.002")
+    assert first.dest_client_id == old.id
+    outbound = tmp_path / "data" / "packets" / "outbound" / NAME
+    before = outbound.read_bytes()
+
+    db.query(LeagueMembership).delete()
+    db.add(LeagueMembership(client_id=new.id, league_id=league.id, bbs_index=2))
+    db.commit()
+    rows = hub("results_late_901b0102.004")
+    assert [r.id for r in rows] == [first.id]
+    assert rows[0].dest_client_id == old.id and rows[0].has_error is True
+    assert "changed hands" in rows[0].error_message
+    assert outbound.read_bytes() == before
+    assert list((tmp_path / "data" / "quarantine").rglob(NAME))

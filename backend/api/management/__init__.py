@@ -22,6 +22,7 @@ from .applications import router as applications_router
 from .clients import router as clients_router
 from .leagues import router as leagues_router
 from .game_reset import router as game_reset_router
+from .packet_cleanup import router as packet_cleanup_router
 from .movements import router as movements_router
 from .processing import router as processing_router
 from .alerts import router as alerts_router
@@ -79,6 +80,12 @@ management_router.include_router(
     game_reset_router,
     prefix="/leagues",
     tags=["Management API - Game Reset"]
+)
+
+management_router.include_router(
+    packet_cleanup_router,
+    prefix="/leagues",
+    tags=["Management API - Packet Cleanup"]
 )
 
 management_router.include_router(

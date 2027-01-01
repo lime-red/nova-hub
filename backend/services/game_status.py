@@ -225,6 +225,7 @@ class IgnoredPacket:
     records: List[dict] = field(default_factory=list)   # [{type, src, dst, size}]
     reason: Optional[str] = None          # IB: why its game refused it, in its words
     source_client_id: Optional[int] = None   # who uploaded it; never sent out
+    packet_id: Optional[int] = None          # its row, for an admin to dismiss (#417)
 
 
 @dataclass
@@ -653,12 +654,14 @@ def _ignored(db: Session, league_ids: List[int], now: dt.datetime
         return out
     rows = (db.query(Packet)
             .filter(Packet.league_id.in_(league_ids), Packet.game_ignored_run_id != None,
+                    Packet.game_ignore_dismissed_at == None,   # an admin let it go (#417)
                     Packet.processed_at >= now - IGNORED_WINDOW)
             .order_by(Packet.processed_at.desc(), Packet.id.desc()).all())
     for p in rows:
         out.setdefault((p.league_id, p.source_bbs_index), []).append(IgnoredPacket(
             p.filename, p.uploaded_at, p.processed_at, p.game_ignored_run_id,
-            p.game_duplicate_of, records_of(p), p.game_ignored_reason, p.source_client_id))
+            p.game_duplicate_of, records_of(p), p.game_ignored_reason, p.source_client_id,
+            p.id))
     return out
 
 

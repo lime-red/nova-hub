@@ -2182,6 +2182,55 @@
         "title": "DayCount",
         "type": "object"
       },
+      "DiscardResponse": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "kept_as": {
+            "title": "Kept As",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "kept_as"
+        ],
+        "title": "DiscardResponse",
+        "type": "object"
+      },
+      "DismissRequest": {
+        "properties": {
+          "packet_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Packet Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "packet_ids"
+        ],
+        "title": "DismissRequest",
+        "type": "object"
+      },
+      "DismissResponse": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "title": "DismissResponse",
+        "type": "object"
+      },
       "FtnAddressInfo": {
         "description": "An FTN address the BBS holds, and the leagues using it",
         "properties": {
@@ -3130,6 +3179,17 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
           },
           "processed_at": {
             "anyOf": [
@@ -10495,6 +10555,111 @@
         "summary": "The League as Its Coordinator Sees It",
         "tags": [
           "Management API - Game Reset"
+        ]
+      }
+    },
+    "/api/v1/leagues/{league_id}/ib-game/held/{name}": {
+      "delete": {
+        "description": "Immortal Barons only: take a packet out of the hub game's `held/` folder\n(it will never be usable, as one caught in a protocol bump), which the\ngame would otherwise drop after HeldPacketDays. It is moved to\n`packets/discarded/<league>/`, kept for `packet_retention_days`, and the\naudit log records it. 409 while a processing run or a league order is\nusing the game: try again when it ends.",
+        "operationId": "discard_held_api_v1_leagues__league_id__ib_game_held__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "league_id",
+            "required": true,
+            "schema": {
+              "title": "League Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard a Packet the Hub's Game Is Holding",
+        "tags": [
+          "Management API - Packet Cleanup"
+        ]
+      }
+    },
+    "/api/v1/leagues/{league_id}/ignored/dismiss": {
+      "post": {
+        "description": "Stop showing these packets on Member Status: ones the hub's game ignored\nas duplicates (BRE, FE) or refused (IB). The packet rows keep the mark and\nwho dismissed it; nothing is deleted. Ids that aren't this league's marked\npackets, or are dismissed already, are left out of the count.",
+        "operationId": "dismiss_ignored_api_v1_leagues__league_id__ignored_dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "league_id",
+            "required": true,
+            "schema": {
+              "title": "League Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DismissResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Packets the Hub's Game Threw Away",
+        "tags": [
+          "Management API - Packet Cleanup"
         ]
       }
     },

@@ -729,6 +729,7 @@ async function handleRemoveAddress(address: FtnAddressInfo) {
           <div class="card-body" style="padding: 0;">
             <LeagueStatusTable
               by="client"
+              @changed="loadLeagueStatus"
               :rows="leagueStatus?.rows ?? []"
               :tracking-since="leagueStatus?.tracking_since ?? null"
               :loading="leagueStatus === null"

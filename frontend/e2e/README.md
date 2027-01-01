@@ -54,3 +54,8 @@ shared.
   not record it (503) and as one that could, and checks the login page warns
   only in the first case (#412). The real session is never ended. Run it
   against the branch's `pnpm exec vite`.
+- `dismiss-and-discard.spec.ts` adds a synthetic ignored packet to a league's
+  Member Status and a synthetic held packet to an IB league's hub panel, then
+  presses Dismiss and Discard (cancelling the confirm once) and checks what is
+  sent and that the page reloads (#417). It answers those requests itself, so
+  nothing on the hub changes. Run it against the branch's `pnpm exec vite`.

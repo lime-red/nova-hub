@@ -3,7 +3,8 @@
 // waiting for it, and what the hub's copy of the game says about it. Shared by
 // the client page (a row per league) and the league page (a row per member).
 import { ref } from 'vue'
-import { leaguesApi, type LeagueStatusRow } from '@/services/api'
+import { apiError, gameResetApi, leaguesApi, type IgnoredPacket, type LeagueStatusRow } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 
 defineProps<{
   rows: LeagueStatusRow[]
@@ -11,6 +12,32 @@ defineProps<{
   by: 'league' | 'client'
   loading?: boolean
 }>()
+// A dismissal changed what the rows say: the page reloads them.
+const emit = defineEmits<{ changed: [] }>()
+
+const auth = useAuthStore()
+const dismissing = ref<Set<string>>(new Set())
+const dismissError = ref('')
+
+// Admin: stop showing these ignored or refused packets (#417). The rows keep
+// them; only Member Status lets them go.
+async function dismiss(r: LeagueStatusRow, packets: IgnoredPacket[]) {
+  const ids = packets.map((p) => p.id).filter((i): i is number => typeof i === 'number')
+  if (!ids.length) return
+  const k = key(r)
+  dismissing.value = new Set(dismissing.value).add(k)
+  dismissError.value = ''
+  try {
+    await gameResetApi.dismissIgnored(r.league_id, ids)
+    emit('changed')
+  } catch (e) {
+    dismissError.value = apiError(e, 'Could not dismiss that')
+  } finally {
+    const next = new Set(dismissing.value)
+    next.delete(k)
+    dismissing.value = next
+  }
+}
 
 const expanded = ref<Set<string>>(new Set())
 const key = (r: LeagueStatusRow) => `${r.league_id}:${r.client_id}`
@@ -93,6 +120,7 @@ function roundTrip(days: number): string {
 </script>
 
 <template>
+  <div v-if="dismissError" class="alert alert-danger dismiss-error" role="alert">{{ dismissError }}</div>
   <table class="table league-status">
     <thead>
       <tr>
@@ -161,10 +189,19 @@ function roundTrip(days: number): string {
           <td>
             <span class="badge" :class="badge(r)">{{ r.state_label }}</span>
             <div v-if="r.state_detail" class="sub diagnostic">{{ r.state_detail }}</div>
+            <div v-if="auth.isAdmin && (r.game?.ignored?.length ?? 0) > 1" class="sub">
+              <button class="btn btn-sm btn-secondary dismiss-all" :disabled="dismissing.has(key(r))"
+                      title="Stop showing all of these here. Nothing is deleted."
+                      @click="dismiss(r, r.game?.ignored ?? [])">Dismiss all {{ r.game?.ignored?.length }}</button>
+            </div>
             <details v-for="p in r.game?.ignored ?? []" :key="p.filename + p.run_id" class="sub ignored">
               <summary>
                 What <span class="font-mono">{{ p.filename }}</span> held
                 <span v-if="p.run_id">(<router-link :to="`/processing/${p.run_id}`">run #{{ p.run_id }}</router-link>)</span>
+                <button v-if="auth.isAdmin && p.id != null" class="btn btn-sm btn-secondary dismiss"
+                        :disabled="dismissing.has(key(r))"
+                        title="Stop showing this here. Nothing is deleted."
+                        @click.prevent="dismiss(r, [p])">Dismiss</button>
               </summary>
               <div v-if="p.reason" class="diagnostic">
                 {{ p.reason }}
@@ -216,6 +253,18 @@ function roundTrip(days: number): string {
 }
 .ignored summary {
   cursor: pointer;
+}
+.ignored summary .dismiss {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  font-size: 0.75rem;
+}
+.dismiss-all {
+  padding: 0 0.4rem;
+  font-size: 0.75rem;
+}
+.dismiss-error {
+  margin: 0.5rem;
 }
 .ignored-records td {
   padding: 0 0.75rem 0 0;

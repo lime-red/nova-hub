@@ -61,6 +61,9 @@ def _report(result: dict, verb: str) -> None:
     if "refused_files" in result:
         print(f"  {'refused uploads kept (#296)':<32} {result['refused_files']:>8} files "
               f"{_mb(result['refused_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
+    if "discarded_files" in result:
+        print(f"  {'held packets discarded (#417)':<32} {result['discarded_files']:>8} files "
+              f"{_mb(result['discarded_bytes']):>10}   {verb.replace('cleared', 'deleted')}")
 
 
 def main() -> int:

@@ -121,6 +121,7 @@ export interface IgnoredPacket {
   run_id: number | null
   duplicate_of: string | null   // null: a file from an earlier run
   reason?: string | null        // IB: why its game refused it (#407)
+  id?: number | null            // its packet row: what an admin dismisses (#417)
   // BRE, FE: each record as the transcript lists it; IB: each section and its entries
   records: { type: string; src?: number | null; dst?: number | null; size?: number | null; count?: number | null }[]
 }
@@ -720,6 +721,15 @@ export const gameResetApi = {
 
   ibGame: (leagueId: number) =>
     api.get<IbGameState>(`/leagues/${leagueId}/ib-game`),
+
+  // Admin: take a held packet out of the hub's game (#417). 409 while it runs.
+  discardHeld: (leagueId: number, file: string) =>
+    api.delete<{ file: string; kept_as: string }>(
+      `/leagues/${leagueId}/ib-game/held/${encodeURIComponent(file)}`),
+
+  // Admin: stop showing packets the hub's game ignored or refused (#417).
+  dismissIgnored: (leagueId: number, packetIds: number[]) =>
+    api.post<{ dismissed: number }>(`/leagues/${leagueId}/ignored/dismiss`, { packet_ids: packetIds }),
 
   history: (leagueId: number) =>
     api.get<ResetSummary[]>(`/leagues/${leagueId}/resets`),

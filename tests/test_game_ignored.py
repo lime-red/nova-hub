@@ -521,3 +521,43 @@ def test_an_ignored_kill_notice_does_not_close_the_gooie(db, league):
     _mark(db, "901B0301.103")
     stages = [j.stage for j in by_kind(journeys(db), "Gooie Kablooie")]
     assert "destroyed" not in stages and len(stages) == 1
+
+
+# ── review round 3 ────────────────────────────────────────────────────────
+
+def test_an_owner_sees_their_packet_but_not_the_other_boards_twin(world):
+    """F14: the twin is Bravo's packet, outside Alice's packet scope."""
+    w = world
+    from tests.test_league_status import _poll
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _ignored_from_alpha(w)
+    w.act_as("alice")
+    for url in (f"/management/api/v1/leagues/{w.bre.id}/member-status",
+                f"/management/api/v1/clients/{w.alpha.id}/league-status"):
+        body = w.http.get(url).text
+        assert "555B0301.001" not in body, url
+        alpha = next(r for r in json.loads(body)["rows"]
+                     if r["bbs_name"] == "Alpha" and r["full_id"] == "555B")
+        assert alpha["game"]["ignored"][0]["filename"] == "555B0201.001"
+        assert alpha["game"]["ignored"][0]["duplicate_of"] is None
+        assert alpha["game"]["ignored"][0]["records"][1]["type"] == "Routing List"
+        assert "a file it had already read" in alpha["state_detail"]
+    w.act_as("admin")
+    body = w.http.get(f"/management/api/v1/leagues/{w.bre.id}/member-status").text
+    assert "555B0301.001" in body
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
+def test_a_header_shared_by_several_read_files_names_no_twin(order):
+    """F15: .006 and .005 both look read and share .001's header; either may
+    have been skipped, so neither is named."""
+    same_recon = (RECON, 2, 1, b"q2" * 22)
+    files = [(row("013B0201.006"), packet(SAME, [same_recon])),
+             (row("013B0201.005"), packet(SAME, [same_recon, (PLAYERS, 2, 1, b"p" * 21)])),
+             (row("013B0201.001"), packet(SAME, [same_recon, (ROUTING, 2, 1, b"y" * 31)]))]
+    transcript = "\n".join(["Processing Incoming Data from Node 2",
+                            line("Recon Update", 2, 1, 44), line("Player List", 2, 1, 21),
+                            "Processing Incoming Data from Node 2", "Duplicate File - Ignoring"])
+    ignored, _ = game_ignored.find(transcript, [files[i] for i in order], "B")
+    assert [(i.packet.filename, i.duplicate_of) for i in ignored] == [("013B0201.001", None)]

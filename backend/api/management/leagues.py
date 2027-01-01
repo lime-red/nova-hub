@@ -593,7 +593,8 @@ def get_league_member_status(
     since = game_status.tracking_since(db)
     return LeagueStatusResponse(
         tracking_since=since.replace(tzinfo=timezone.utc) if since else None,
-        rows=[LeagueStatusRow.of(s, restricted=not scope.sees_client(s.client.id)) for s in found])
+        rows=[LeagueStatusRow.of(s, restricted=not scope.sees_client(s.client.id),
+                                 is_admin=scope.is_admin) for s in found])
 
 
 @router.get("/{league_id}/turnaround", response_model=TurnaroundResponse,

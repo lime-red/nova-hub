@@ -112,10 +112,13 @@ def find(transcript: str, handed: Sequence[Tuple[object, bytes]], game_letter: s
             continue
         for i in left:
             packet, data = handed[i]
-            twin = next((handed[j][0].filename for j in was_read
-                         if was_read[j] and j != i
-                         and handed[j][1][:bre_packet.HEADER_SIZE] == data[:bre_packet.HEADER_SIZE]),
-                        None)
+            twins = [j for j, matched in was_read.items()
+                     if matched and j != i
+                     and handed[j][1][:bre_packet.HEADER_SIZE] == data[:bre_packet.HEADER_SIZE]]
+            # Several read files share its header: any of them may itself
+            # have been skipped, so name none. That it was a duplicate stands:
+            # the game said so, and only for a header it had already seen.
+            twin = handed[twins[0]][0].filename if len(twins) == 1 else None
             out.append(Ignored(packet, twin, summary(parsed[i])))
     return out, unaccounted
 

@@ -46,3 +46,7 @@ infisical-run --path /ci -- pnpm test:ui
 The tests run against whatever the dev hub is serving, so testing a branch
 means putting it on dev first. Agree that with lime: the dev checkout is
 shared.
+- `logout-unrecorded.spec.ts` answers the logout itself, as a hub that could
+  not record it (503) and as one that could, and checks the login page warns
+  only in the first case (#412). The real session is never ended. Run it
+  against the branch's `pnpm exec vite`.

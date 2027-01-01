@@ -52,11 +52,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function logout(): Promise<void> {
+  /** Sign out. False when the hub could not record the end of the session:
+   * the cookie here is gone, but another tab's renewal of the session could
+   * bring it back until it expires (#412 F4). */
+  async function logout(): Promise<boolean> {
     try {
       await authApi.logout()
+      return true
     } catch {
-      // Ignore errors on logout
+      return false
     } finally {
       user.value = null
     }

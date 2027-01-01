@@ -72,10 +72,10 @@ function isActive(path: string): boolean {
 }
 
 async function handleLogout() {
-  await authStore.logout()
+  const recorded = await authStore.logout()
   // A full load, not router.push: every store still holds what this session
   // saw, and the next person to sign in on this tab may see less.
-  window.location.assign('/login')
+  window.location.assign(recorded ? '/login' : '/login?logout=unrecorded')
 }
 
 function toggleSidebar() {

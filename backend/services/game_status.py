@@ -38,6 +38,7 @@ from backend.models.database import (
     Client, ClientLeaguePoll, League, LeagueMembership, Packet, ProcessingRunFile,
 )
 from backend.services import ib_hub_game, ib_packet
+from backend.services.league_utils import deliverable
 
 OFFLINE_AFTER = dt.timedelta(hours=1)        # no token at all
 STOPPED_AFTER = dt.timedelta(hours=1)        # no listing of this league
@@ -484,7 +485,9 @@ def _ib_view(db: Session, league: League, board: str, hub: str,
 def _fill_queue(db: Session, s: LeagueStatus, board: str) -> None:
     waiting = (db.query(Packet)
                .filter(Packet.league_id == s.league.id, Packet.dest_bbs_index == board,
-                       Packet.processed_at != None, Packet.downloaded_at == None))
+                       Packet.processed_at != None, Packet.downloaded_at == None,
+                       # what this board can collect: its own, not quarantined (#416 F7)
+                       Packet.dest_client_id == s.client.id, deliverable()))
     # The rows first, and the count only past what they list: one read for
     # the usual short queue, and no count that the rows can fall short of
     # when a download commits in between (#363).

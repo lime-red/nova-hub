@@ -5,6 +5,7 @@ as RFC 3339 with its "Z". The token endpoint speaks enough RFC 6749 for a
 stock OAuth2 library: HTTP Basic credentials, expires_in, no-store. And the
 spec says what the binary endpoints really take and return.
 """
+import hashlib
 import ast
 import base64
 import os
@@ -143,7 +144,7 @@ def test_a_download_is_stamped_in_utc_and_said_so(hub, far_from_utc):
     (data_dir / "packets" / "outbound" / "555B0102.001").write_bytes(b"packet")
     db.add(Packet(filename="555B0102.001", league_id=league.id, source_bbs_index="01",
                   dest_bbs_index="02", dest_client_id=_board(db).id, sequence_number=1,
-                  file_size=6,
+                  file_size=6, checksum=hashlib.sha256(b"packet").hexdigest(),
                   uploaded_at=utcnow() - timedelta(minutes=5),
                   processed_at=utcnow() - timedelta(minutes=4)))
     db.commit()
@@ -248,7 +249,7 @@ def test_a_packet_is_listed_only_once_it_can_be_downloaded(hub):
     client, db, league, data_dir = hub
     db.add(Packet(filename="555B0302.001", league_id=league.id, source_bbs_index="03",
                   dest_bbs_index="02", dest_client_id=_board(db).id, sequence_number=1,
-                  file_size=6))
+                  file_size=6, checksum=hashlib.sha256(b"packet").hexdigest()))
     db.commit()
     headers = _bearer(client)
 

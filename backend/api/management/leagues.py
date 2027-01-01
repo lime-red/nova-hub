@@ -22,6 +22,7 @@ from backend.schemas.turnaround import TurnaroundDay, TurnaroundResponse, Turnar
 from backend.services import audit, game_status, recon_request, turnaround
 from backend.services.games import MAX_BBS_INDEX, game_for_letter
 from backend.services.providers.immortal_barons import valid_board_key
+from backend.services.league_utils import quarantine_deliveries
 from backend.models.database import (
     Client,
     FtnAddress,
@@ -1133,7 +1134,9 @@ async def add_member(
     )
 
     if existing:
-        # Reactivate if inactive and update values
+        # Reactivate if inactive and update values. What waited at its old
+        # index isn't the new index's to collect (#416 F7).
+        quarantine_deliveries(db, existing, request.bbs_index)
         existing.is_active = True
         existing.bbs_index = request.bbs_index
         existing.ftn_address = address
@@ -1329,6 +1332,7 @@ async def remove_member(
         raise HTTPException(status_code=404, detail="Membership not found")
 
     league = membership.league
+    quarantine_deliveries(db, membership)     # #416 F7
     db.delete(membership)
     db.commit()
 
@@ -1405,6 +1409,7 @@ async def update_member(
 
     before = (membership.bbs_index, membership.fidonet_address, membership.board_key)
     if request.bbs_index is not None:
+        quarantine_deliveries(db, membership, request.bbs_index)     # #416 F7
         membership.bbs_index = request.bbs_index
     if address is not None:
         membership.ftn_address = address

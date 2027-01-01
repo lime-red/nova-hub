@@ -7,6 +7,7 @@
 #        so it looked identical to one that had been processed, and the retry
 #        was thrown away along with the evidence
 
+import hashlib
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +55,7 @@ def rig(tmp_path, db_session, league):
         dest_bbs_index="01",
         sequence_number=1,
         file_size=len(b"packet payload"),
+        checksum=hashlib.sha256(b"packet payload").hexdigest(),
         uploaded_at=datetime.now(),
     )
     db_session.add(packet)

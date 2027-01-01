@@ -21,7 +21,7 @@ from backend.logging_config import get_logger
 from backend.models.database import Client, ClientLeaguePoll, League, LeagueMembership, Packet
 from backend.schemas.packets import BINARY, PacketInfo, PacketListResponse, PacketUploadResponse
 from backend.services.games import LEAGUE_ID_REGEX, game_for_letter, nodelist_game
-from backend.services.league_utils import board_clients, board_hex, parse_league_id
+from backend.services.league_utils import board_clients, board_hex, deliverable, parse_league_id
 from backend.services.packet_service import parse_packet_filename
 from backend.services import refused_uploads
 from backend.services.processing_service import find_file_case_insensitive
@@ -260,8 +260,11 @@ async def upload_packet(
     # Whole or not at all: a run claims inbound files by renaming them (#406),
     # and must never take one half written.
     partial = inbound_dir / f".{normalized_filename}.{os.getpid()}.{id(content)}.part"
-    partial.write_bytes(content)
-    os.replace(partial, filepath)
+    try:
+        partial.write_bytes(content)
+        os.replace(partial, filepath)
+    finally:
+        partial.unlink(missing_ok=True)     # a failed write leaves nothing (#416 F8)
 
     # One row per board it goes to (file data stored on disk, not in DB): one
     # for an SR packet, one per board for an Immortal Barons broadcast.
@@ -377,7 +380,8 @@ async def list_packets(
     # Only rows made for this client (#409): a board index can change hands,
     # and what was queued for the last holder is not the new one's.
     query = db.query(Packet).filter(or_(*filters), Packet.processed_at != None,
-                                    Packet.dest_client_id == client.id)
+                                    Packet.dest_client_id == client.id,
+                                    deliverable())      # not quarantined (#416 F7)
 
     if unread:
         query = query.filter(Packet.downloaded_at == None)
@@ -567,7 +571,9 @@ async def _download_packet(
         db.query(Packet)
         .filter(Packet.league_id == league.id, Packet.filename == filename,
                 Packet.dest_bbs_index == membership_bbs_hex,
-                Packet.dest_client_id == client.id)     # #409, as in the listing
+                Packet.dest_client_id == client.id,     # #409, as in the listing
+                Packet.processed_at != None,            # its file is in outbound (#416 F2)
+                deliverable())
         .order_by(Packet.is_downloaded.asc(), Packet.uploaded_at.desc())
         .first()
     )
@@ -585,7 +591,16 @@ async def _download_packet(
     data_dir = get_config().get("server", {}).get("data_dir", "./data")
     filepath = Path(data_dir) / "packets" / "outbound" / filename
 
-    if not filepath.exists():
+    # Outbound files are named, not owned: the name can be reused for another
+    # packet (a wrapped sequence, a board that changed hands). Serve only the
+    # bytes this row is, read once, so what is checked is what is sent (#416 F2).
+    try:
+        body = filepath.read_bytes()
+    except (FileNotFoundError, IsADirectoryError):
+        raise HTTPException(status_code=404, detail="Packet file not found")
+    if not packet.checksum or hashlib.sha256(body).hexdigest() != packet.checksum:
+        logger.error(f"{filename} in outbound is not the packet row {packet.id} is for; "
+                     f"not serving it to {client.client_id}")
         raise HTTPException(status_code=404, detail="Packet file not found")
 
     # Mark as downloaded
@@ -593,8 +608,5 @@ async def _download_packet(
     packet.is_downloaded = True
     db.commit()
 
-    return FileResponse(
-        filepath,
-        filename=filename,
-        media_type="application/octet-stream"
-    )
+    return Response(body, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})

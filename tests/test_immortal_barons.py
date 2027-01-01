@@ -589,7 +589,8 @@ def test_retention_prunes_old_ib_packets_but_not_one_still_waiting(hub):
                    dest_bbs_index="03", sequence_number=2, file_size=1,
                    downloaded_at=utcnow()),
             Packet(filename=waiting.name, league_id=hub["league"].id, source_bbs_index="02",
-                   dest_bbs_index="04", sequence_number=3, file_size=1),
+                   dest_bbs_index="04", sequence_number=3, file_size=1,
+                   dest_client_id=hub["boards"]["A"].id),   # someone's to collect (#416)
         ])
         db.commit()
         deleted, _ = RetentionService(db, 30, data_dir=data).purge_packet_files()
@@ -626,7 +627,7 @@ def test_a_members_broadcast_file_goes_once_the_boards_have_it_though_the_hub_ne
 
 
 def _row(db, league, dest, days, *, downloaded=False, processed=True, source="02", seq=1,
-         name=None):
+         name=None, owner=None, quarantined=False):
     from datetime import timedelta
 
     from backend.core.clock import utcnow
@@ -635,7 +636,8 @@ def _row(db, league, dest, days, *, downloaded=False, processed=True, source="02
                  league_id=league.id, source_bbs_index=source, dest_bbs_index=dest,
                  sequence_number=seq, file_size=1, uploaded_at=at,
                  processed_at=at if processed else None,
-                 downloaded_at=at if downloaded else None)
+                 downloaded_at=at if downloaded else None,
+                 dest_client_id=owner, has_error=quarantined)
     db.add(row)
     db.commit()
     return row
@@ -656,7 +658,7 @@ def test_delivered_ib_packet_rows_age_out_and_what_is_waiting_or_traced_stays(hu
             _row(db, league, "01", 20, seq=2),                      # the hub's game took it
         ]
         kept = [
-            _row(db, league, "04", 20, seq=3),                      # still waiting for 04
+            _row(db, league, "04", 20, seq=3, owner=1),             # still waiting for 04
             _row(db, league, "01", 20, seq=4, processed=False),     # the hub has not run it
             _row(db, league, "03", 5, downloaded=True, seq=5),      # inside the window
             _row(db, league, "03", 20, downloaded=True, seq=6),     # a sighting points at it
@@ -676,6 +678,31 @@ def test_delivered_ib_packet_rows_age_out_and_what_is_waiting_or_traced_stays(hu
 
         assert RetentionService(db, 30, packet_days=0).purge_packet_rows() == 0
         assert RetentionService(db, 0).purge_packet_rows() == 0     # retention off: all off
+    finally:
+        db.close()
+
+
+def test_a_delivery_no_board_can_collect_ages_out_with_its_file(hub):
+    """#416 F7: a row quarantined (its holder left), or made with no board to
+    collect it, never will be downloaded; retention lets it and its file go,
+    while a row still someone's keeps the shared file."""
+    data = hub["data"]
+    db = hub["Session"]()
+    try:
+        league = hub["league"]
+        quarantined = _row(db, league, "03", 20, seq=7, owner=1, quarantined=True)
+        ownerless = _row(db, league, "04", 20, seq=8)
+        kept = _row(db, league, "03", 20, seq=9, owner=1)
+        for row in (quarantined, ownerless, kept):
+            _aged(data / "packets" / "outbound" / row.filename, b"x", days=20)
+        ids = (quarantined.id, ownerless.id, kept.id)
+        service = RetentionService(db, 30, data_dir=data)
+        assert service.purge_packet_rows() == 2
+        left = {i for (i,) in db.query(Packet.id)}
+        assert ids[0] not in left and ids[1] not in left and ids[2] in left
+        deleted, _ = service.purge_packet_files()
+        assert deleted == 2
+        assert (data / "packets" / "outbound" / kept.filename).exists()
     finally:
         db.close()
 

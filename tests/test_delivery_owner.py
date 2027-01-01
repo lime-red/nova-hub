@@ -1,6 +1,8 @@
 """A delivery row is for the client that held its board when it was made
 (#409), so a board index that changes hands doesn't hand over what was
 queued for the last holder."""
+import hashlib
+
 from backend.core.clock import utcnow
 from backend.core.security import get_password_hash
 from backend.models.database import Client, LeagueMembership, Packet
@@ -9,12 +11,15 @@ from backend.services.providers.base import publish_nodelist
 from tests.test_service_contract import PACKETS, SECRET, TOKEN_URL, _bearer, hub  # noqa: F401
 
 
+MAIL_SUM = hashlib.sha256(b"private mail").hexdigest()
+
+
 def _queued_for_board_02(db, league, data_dir, holder):
     (data_dir / "packets" / "outbound").mkdir(parents=True, exist_ok=True)
     (data_dir / "packets" / "outbound" / "555B0302.001").write_bytes(b"private mail")
     db.add(Packet(filename="555B0302.001", league_id=league.id, source_bbs_index="03",
                   dest_bbs_index="02", dest_client_id=holder.id, sequence_number=1,
-                  file_size=12, processed_at=utcnow()))
+                  file_size=12, checksum=MAIL_SUM, processed_at=utcnow()))
     db.commit()
 
 
@@ -121,3 +126,56 @@ def test_an_upload_records_who_its_board_is(hub, monkeypatch):
     assert row.dest_client_id == third.id
     assert (data_dir / "packets" / "inbound" / "555B0203.001").read_bytes() == b"for three"
     assert not list((data_dir / "packets" / "inbound").glob(".*.part"))
+
+
+# -- review fixes (#416 F2, F7, F8) --------------------------------------------
+
+def test_a_file_that_is_not_the_rows_bytes_is_never_served(hub):
+    """F2: the name was reused for another packet; the row's own bytes are
+    gone. Serving whatever holds the name would hand over someone else's."""
+    client, db, league, data_dir = hub
+    board = db.query(Client).filter(Client.client_id == "board").one()
+    _queued_for_board_02(db, league, data_dir, board)
+    (data_dir / "packets" / "outbound" / "555B0302.001").write_bytes(b"someone else's")
+    r = client.get(f"{PACKETS}/555B0302.001", headers=_bearer(client))
+    assert r.status_code == 404 and b"someone" not in r.content
+    db.expire_all()
+    assert db.query(Packet).one().downloaded_at is None
+
+
+def test_a_row_not_yet_processed_is_not_served(hub):
+    """F2: before processing, the name in outbound may be an older packet's."""
+    client, db, league, data_dir = hub
+    board = db.query(Client).filter(Client.client_id == "board").one()
+    _queued_for_board_02(db, league, data_dir, board)
+    db.query(Packet).one().processed_at = None
+    db.commit()
+    assert client.get(f"{PACKETS}/555B0302.001", headers=_bearer(client)).status_code == 404
+
+
+def test_a_quarantined_row_is_neither_listed_nor_served_nor_counted(hub):
+    """F7: the board's holder gave it up while it waited."""
+    client, db, league, data_dir = hub
+    board = db.query(Client).filter(Client.client_id == "board").one()
+    _queued_for_board_02(db, league, data_dir, board)
+    row = db.query(Packet).one()
+    row.has_error, row.error_message = True, "its board's holder gave up the index"
+    db.commit()
+    headers = _bearer(client)
+    assert client.get(PACKETS, headers=headers).json()["packets"] == []
+    assert client.get(f"{PACKETS}/555B0302.001", headers=headers).status_code == 404
+
+
+def test_the_new_holders_queue_does_not_count_the_last_holders_mail(hub):
+    """F7: Member Status counted by index alone, so the newcomer looked
+    backlogged with mail it can never collect."""
+    from backend.services import game_status
+    client, db, league, data_dir = hub
+    board = db.query(Client).filter(Client.client_id == "board").one()
+    _queued_for_board_02(db, league, data_dir, board)
+    _, new, _ = _hand_board_02_to_a_newcomer(client, db, league)
+    m = db.query(LeagueMembership).filter(LeagueMembership.client_id == new.id).one()
+    s = game_status.LeagueStatus(league=league, member=m, client=new)
+    game_status._fill_queue(db, s, "02")
+    assert s.waiting == 0
+

@@ -2,17 +2,23 @@
 
 Since #409 a board can only list and download the rows made for it
 (packets.dest_client_id), so a board index that changes hands doesn't hand
-over the last holder's queued mail. Rows made before then mostly carry no
-client. Each one not yet downloaded is given the client that holds its
-board now, as long as that member joined before the row was made: what it
-would have been served anyway, less what was queued for someone else.
-Downloaded rows are history and are left alone.
+over the last holder's queued mail. Rows made before then carry no client,
+and the hub kept no record of who held an index when. So a waiting row is
+given its board's holder now only where the packets themselves show that
+holder had the board when the row was made: the last upload from that board
+at or before the row was the holder's own (uploads record their client since
+December 2026). A row with a holder but no such evidence is quarantined
+(has_error, with the reason): no one can collect it, and retention lets it
+go. Rows with no holder are left as they are; no one can collect those
+either. Downloaded rows are history and are left alone (#416 F1).
 
 Revision ID: f1c7a3d94e28
 Revises: e8b3f6a1d205
 Create Date: 2027-01-01 05:00:00.000000
 
 """
+import bisect
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -22,6 +28,23 @@ revision = "f1c7a3d94e28"
 down_revision = "e8b3f6a1d205"
 branch_labels = None
 depends_on = None
+
+OWNER_UNKNOWN = "delivery owner unknown: made before #409 recorded it"
+
+
+def _evidence(bind) -> dict:
+    """(league id, board hex) -> ([upload times], [uploading clients]),
+    oldest first: who sent from each board, and when."""
+    out: dict = {}
+    for r in bind.execute(sa.text(
+            "SELECT league_id, source_bbs_index, source_client_id, uploaded_at FROM packets "
+            "WHERE source_client_id IS NOT NULL AND uploaded_at IS NOT NULL "
+            "ORDER BY uploaded_at, id")):
+        times, clients = out.setdefault((r.league_id, (r.source_bbs_index or "").upper()),
+                                        ([], []))
+        times.append(str(r.uploaded_at))
+        clients.append(r.source_client_id)
+    return out
 
 
 def upgrade() -> None:
@@ -34,18 +57,30 @@ def upgrade() -> None:
     waiting = bind.execute(sa.text(
         "SELECT id, league_id, dest_bbs_index, uploaded_at FROM packets "
         "WHERE dest_client_id IS NULL AND downloaded_at IS NULL "
-        "AND (is_downloaded = 0 OR is_downloaded IS NULL)")).fetchall()
+        "AND (is_downloaded = 0 OR is_downloaded IS NULL) "
+        "AND (has_error = 0 OR has_error IS NULL)")).fetchall()
+    if not waiting:
+        return
+    evidence = _evidence(bind)
     for row in waiting:
-        found = holder.get((row.league_id, (row.dest_bbs_index or "").upper()))
+        board = (row.league_id, (row.dest_bbs_index or "").upper())
+        found = holder.get(board)
         if found is None:
-            continue
+            continue          # no one holds the board: no one can collect it
         client_id, joined_at = found
-        if joined_at is not None and row.uploaded_at is not None \
-                and str(joined_at) > str(row.uploaded_at):
-            continue          # queued before this member held the board
-        bind.execute(sa.text("UPDATE packets SET dest_client_id = :c WHERE id = :i"),
-                     {"c": client_id, "i": row.id})
+        proved = False
+        if row.uploaded_at is not None and not (
+                joined_at is not None and str(joined_at) > str(row.uploaded_at)):
+            times, clients = evidence.get(board, ([], []))
+            at = bisect.bisect_right(times, str(row.uploaded_at))
+            proved = at > 0 and clients[at - 1] == client_id
+        if proved:
+            bind.execute(sa.text("UPDATE packets SET dest_client_id = :c WHERE id = :i"),
+                         {"c": client_id, "i": row.id})
+        else:
+            bind.execute(sa.text("UPDATE packets SET has_error = 1, error_message = :m "
+                                 "WHERE id = :i"), {"m": OWNER_UNKNOWN, "i": row.id})
 
 
 def downgrade() -> None:
-    pass    # the clients it filled in are right; nothing to undo
+    pass    # the owners it proved are right, and a quarantine is only a flag

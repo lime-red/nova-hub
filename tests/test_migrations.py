@@ -342,12 +342,14 @@ class TestStatusLookupIndexes:
 
 
 class TestDeliveryOwnersAreFilledIn:
-    """f1c7a3d94e28 gives each delivery still waiting the client that holds
-    its board, unless that member joined after the row was made (#409)."""
+    """f1c7a3d94e28 gives a delivery still waiting its board's holder only
+    where the packets show that holder had the board when the row was made:
+    the last upload from the board before it was the holder's own. A row with
+    a holder but no such evidence is quarantined (#409, #416 F1)."""
 
     BEFORE = "e8b3f6a1d205"
 
-    def test_waiting_rows_get_their_boards_holder(self, tmp_path, monkeypatch):
+    def test_waiting_rows_get_their_boards_holder_only_on_evidence(self, tmp_path, monkeypatch):
         import sqlite3
 
         db_path = tmp_path / "owners.db"
@@ -357,20 +359,38 @@ class TestDeliveryOwnersAreFilledIn:
         con = sqlite3.connect(db_path)
         con.executemany(
             "INSERT INTO clients (id, client_id, client_secret, bbs_name) VALUES (?, ?, 'x', ?)",
-            [(1, "two", "Two"), (2, "sixteen", "Sixteen"), (3, "late", "Late")])
+            [(1, "two", "Two"), (2, "sixteen", "Sixteen"), (3, "late", "Late"),
+             (4, "moved", "Moved"), (5, "gone", "Gone"), (6, "quiet", "Quiet")])
         con.execute("INSERT INTO leagues (id, league_id, game_type, name) VALUES (1, '555', 'B', 'x')")
         con.executemany(
             "INSERT INTO league_memberships (client_id, league_id, bbs_index, is_active, joined_at)"
             " VALUES (?, 1, ?, ?, ?)",
             [(1, 2, 1, "2026-01-01 00:00:00"), (2, 16, 1, "2026-01-01 00:00:00"),
-             (3, 4, 1, "2026-06-01 00:00:00")])
+             (3, 4, 1, "2026-06-01 00:00:00"),
+             # codex's case: joined in January on another board, moved to 05
+             # in April after "gone" left it; joined_at stays January
+             (4, 5, 1, "2026-01-01 00:00:00"),
+             (6, 6, 1, "2026-01-01 00:00:00")])
+        uploads = [  # id, from board, client, when: who sent from each board
+            (101, "02", 1, "2026-02-01 00:00:00"),
+            (102, "10", 2, "2026-02-15 00:00:00"),
+            (103, "05", 5, "2026-02-20 00:00:00"),     # "gone" held 05 then
+            (104, "06", 6, "2026-04-01 00:00:00"),     # only after the row
+        ]
+        con.executemany(
+            "INSERT INTO packets (id, filename, league_id, source_bbs_index, dest_bbs_index,"
+            " sequence_number, file_size, uploaded_at, downloaded_at, is_downloaded,"
+            " source_client_id) VALUES (?, 'u', 1, ?, '01', 1, 1, ?, ?, 1, ?)",
+            [(i, b, w, w, c) for i, b, c, w in uploads])
         rows = [  # id, dest, uploaded_at, downloaded_at, dest_client_id
-            (1, "02", "2026-03-01 00:00:00", None, None),      # waiting: gets client 1
+            (1, "02", "2026-03-01 00:00:00", None, None),      # waiting: proved, client 1
             (2, "10", "2026-03-01 00:00:00", None, None),      # board 16 is 10 in hex
             (3, "02", "2026-03-01 00:00:00", "2026-03-02 00:00:00", None),  # history
             (4, "04", "2026-03-01 00:00:00", None, None),      # before "late" joined
             (5, "07", "2026-03-01 00:00:00", None, None),      # nobody holds 07
             (6, "02", "2026-03-01 00:00:00", None, 2),         # already has one
+            (7, "05", "2026-03-01 00:00:00", None, None),      # "gone"'s mail, not "moved"'s
+            (8, "06", "2026-03-01 00:00:00", None, None),      # no evidence before it
         ]
         con.executemany(
             "INSERT INTO packets (id, filename, league_id, source_bbs_index, dest_bbs_index,"
@@ -384,7 +404,9 @@ class TestDeliveryOwnersAreFilledIn:
 
         con = sqlite3.connect(db_path)
         try:
-            got = dict(con.execute("SELECT id, dest_client_id FROM packets").fetchall())
+            got = {i: (c, bool(e)) for i, c, e in con.execute(
+                "SELECT id, dest_client_id, has_error FROM packets WHERE id < 100")}
         finally:
             con.close()
-        assert got == {1: 1, 2: 2, 3: None, 4: None, 5: None, 6: 2}
+        assert got == {1: (1, False), 2: (2, False), 3: (None, False), 4: (None, True),
+                       5: (None, False), 6: (2, False), 7: (None, True), 8: (None, True)}

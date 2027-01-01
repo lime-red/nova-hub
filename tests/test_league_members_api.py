@@ -697,3 +697,54 @@ def test_bbs_removed_from_its_leagues_can_be_deleted(api, world):
     assert db.get(FtnAddress, world["a20"]) is None
     # The other member is untouched.
     assert _member(db, world["mb"]) == (5, "135:135/21")
+
+
+# -- a board given up quarantines what waited there (#416 F7) -----------------
+
+def _waiting_for(db, world, dest, owner, downloaded=False):
+    from backend.core.clock import utcnow
+    from backend.models.database import Packet
+    p = Packet(filename=f"900B03{dest}.001", league_id=world["league"], source_bbs_index="03",
+               dest_bbs_index=dest, dest_client_id=owner, sequence_number=1, file_size=1,
+               checksum="c", processed_at=utcnow(),
+               downloaded_at=utcnow() if downloaded else None)
+    db.add(p)
+    db.commit()
+    return p.id
+
+
+def _quarantined(db, pid):
+    from backend.models.database import Packet
+    db.expire_all()
+    p = db.get(Packet, pid)
+    return bool(p.has_error), p.error_message
+
+
+def test_moving_a_member_quarantines_what_waited_at_its_old_index(api, world):
+    client, db = api
+    waiting = _waiting_for(db, world, "02", world["alpha"])
+    taken = _waiting_for(db, world, "02", world["alpha"], downloaded=True)
+    others = _waiting_for(db, world, "05", world["beta"])
+    r = client.patch(f"{LEAGUES}/{world['league']}/members/{world['ma']}", json={"bbs_index": 3})
+    assert r.status_code == 200, r.text
+    is_q, why = _quarantined(db, waiting)
+    assert is_q and "gave up the index" in why
+    assert _quarantined(db, taken) == (False, None)
+    assert _quarantined(db, others) == (False, None)
+
+
+def test_an_edit_that_keeps_the_index_quarantines_nothing(api, world):
+    client, db = api
+    waiting = _waiting_for(db, world, "02", world["alpha"])
+    r = client.patch(f"{LEAGUES}/{world['league']}/members/{world['ma']}",
+                     json={"bbs_index": 2, "ftn_address_id": world["a8"]})
+    assert r.status_code == 200, r.text
+    assert _quarantined(db, waiting) == (False, None)
+
+
+def test_removing_a_member_quarantines_what_waited_for_it(api, world):
+    client, db = api
+    waiting = _waiting_for(db, world, "05", world["beta"])
+    r = client.delete(f"{LEAGUES}/{world['league']}/members/{world['beta']}")
+    assert r.status_code == 200, r.text
+    assert _quarantined(db, waiting)[0]

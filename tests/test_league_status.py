@@ -22,6 +22,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from main import app, management_app, service_app
+from backend.services.league_utils import board_clients
 from backend.api.service import packets as packets_api
 from backend.core import rate_limiter
 from backend.core.clock import utcnow
@@ -199,8 +200,10 @@ def _poll(w, league_id, when=None):
 
 
 def _waiting(w, name, dest, age, league=None, downloaded=False):
-    w.db.add(Packet(filename=name, league_id=(league or w.bre).id, source_bbs_index="01",
+    lg = league or w.bre
+    w.db.add(Packet(filename=name, league_id=lg.id, source_bbs_index="01",
                     dest_bbs_index=dest, sequence_number=1, file_size=1,
+                    dest_client_id=board_clients(w.db, lg.id).get(dest.upper()),   # #409
                     uploaded_at=utcnow() - age, processed_at=utcnow() - age,
                     downloaded_at=utcnow() if downloaded else None))
     w.db.commit()

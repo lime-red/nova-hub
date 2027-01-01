@@ -70,12 +70,16 @@ def test_no_roster_and_no_sentence_marks_nothing():
 def test_another_refusal_marks_the_nodes_packet_only_when_it_sent_one():
     said = "A packet from node 3 was signed with a key the roster doesn't hold, so it was refused.\n"
     one = [(row("L902-3-B-1.BRP", "03"), body(3, "Board B"))]
-    refused = game_refused.find(said, one, ROSTER)
+    refused = game_refused.find(said, one, ROSTER, complete=True)
     assert [r.packet.filename for r in refused] == ["L902-3-B-1.BRP"]
     assert refused[0].reason == ("A packet from node 3 was signed with a key the roster doesn't "
                                  "hold, so it was refused.")
     two = one + [(row("L902-3-C-1.BRP", "03"), body(3, "Board B"))]
-    assert game_refused.find(said, two, ROSTER) == []
+    assert game_refused.find(said, two, ROSTER, complete=True) == []
+    # F3: a file left in the inbound from an earlier run may be the one meant.
+    assert game_refused.find(said, one, ROSTER, complete=False) == []
+    junk = (row("L902-3-J-1.BRP", "03"), b"\x00junk")
+    assert game_refused.find(said, one + [junk], ROSTER, complete=True) == []
 
 
 def test_a_packet_that_is_not_json_is_never_marked():
@@ -92,7 +96,7 @@ def test_the_roster_reads_the_relay_hub_and_every_board():
 
 def _say(hub, text):
     """The fake game prints `text` and exits 1, as IB does for a new fault."""
-    script = hub["data"].parent / "immortal-barons"
+    script, = (hub["data"] / "images").glob("*/immortal-barons")
     script.write_text(script.read_text().replace(
         'echo "planetary run done"', 'echo "planetary run done"\n[ -f "$DATA/say" ] && cat "$DATA/say"'))
     (hub["game"] / "say").write_text(text)
@@ -149,3 +153,89 @@ def test_a_packet_the_game_took_is_not_marked(hub):
     assert s.query(Packet).filter(Packet.filename == name.upper()).one().game_ignored_run_id is None
     s.close()
     assert _member_status(hub)["Board A"]["state"] != "packet_refused"
+
+
+def test_a_long_name_is_compared_whole():
+    """F4: the display helper cuts names at 64 characters."""
+    name = "N" * 65
+    roster = ROSTER.replace("eqx-hl", name)
+    assert game_refused.find("", [(row("L902-2-A-1.BRP"), body(2, name))], roster) == []
+    refused = game_refused.find("", [(row("L902-2-A-1.BRP"), body(2, name + "x"))], roster)
+    assert f'"{name}x"' in refused[0].reason
+
+
+def test_a_name_sqlite_cannot_store_is_escaped_not_fatal():
+    """F5: JSON lets a packet carry an unpaired surrogate."""
+    data = b'{"FromBoard": "Bad \\ud800 Board", "FromNode": 2, "\\udc00x": [1]}'
+    refused = game_refused.find("", [(row("L902-2-A-1.BRP"), data)], ROSTER)
+    refused[0].reason.encode("utf-8")
+    json.dumps(refused[0].records).encode("utf-8")
+    assert "\\ud800" in refused[0].reason
+
+
+def _keep(hub):
+    """The fake game exits before it reads its inbound, as a game that fails to start."""
+    script, = (hub["data"] / "images").glob("*/immortal-barons")
+    script.write_text(script.read_text().replace('DATA="$3"\n', 'DATA="$3"\n[ -f "$DATA/keep" ] && exit 1\n'))
+    (hub["game"] / "keep").write_text("")
+
+
+def test_a_packet_the_game_never_read_is_not_refused(hub):
+    """F2: the roster says the name is wrong, but the file is still waiting."""
+    db = hub["db"]
+    db.query(Client).filter(Client.client_id == "board_A").one().bbs_name = "Board Alpha"
+    db.commit()
+    IB.generate_nodelist(db, hub["config"], hub["league"])
+    name = ib_name(2, 1, 1)
+    upload(hub, "A", name, body(2, "Board A"))
+    _keep(hub)
+    assert run_batch(hub)[0] == "failed"
+    assert (hub["game"] / "inbound" / name.upper()).exists() or (hub["game"] / "inbound" / name).exists()
+    s = hub["Session"]()
+    assert s.query(Packet).filter(Packet.filename == name.upper()).one().game_ignored_run_id is None
+    s.close()
+
+
+def test_the_detail_says_when_it_began_and_what_to_change():
+    """F6."""
+    import datetime as dt
+    from backend.services.game_status import GameView, IgnoredPacket, refused_detail
+    why = ('A packet from node 2 named its board "A", but the roster calls node 2 "B", '
+           'so it was refused.')
+    t0 = dt.datetime(2027, 1, 1, 10, 0)
+    g = GameView(source="timecheck", ignored=[
+        IgnoredPacket("L2.BRP", None, t0 + dt.timedelta(days=2), 3, None, [], why),
+        IgnoredPacket("L1.BRP", None, t0, 1, None, [], why)])
+    text = refused_detail(g)
+    assert "First refused for this 2027-01-01 10:00 UTC" in text
+    assert "change the name there, or change it back in the hub" in text
+
+
+def test_ibs_own_sentence_marks_a_refusal_the_roster_cannot_see(hub):
+    """The name matches; IB refuses the packet for its key, and says so."""
+    IB.generate_nodelist(hub["db"], hub["config"], hub["league"])
+    name = ib_name(2, 1, 1)
+    upload(hub, "A", name, body(2, "Board A"))
+    _say(hub, "A packet from node 2 was signed with a key the roster doesn't hold,\n"
+              "  so it was refused.\n")
+    assert run_batch(hub)[0] == "failed"
+    s = hub["Session"]()
+    p = s.query(Packet).filter(Packet.filename == name.upper()).one()
+    assert p.game_ignored_reason == ("A packet from node 2 was signed with a key the roster "
+                                     "doesn't hold, so it was refused.")
+    s.close()
+    assert _member_status(hub)["Board A"]["state"] == "packet_refused"
+
+
+def test_a_file_left_from_an_earlier_run_keeps_a_nameless_refusal_off_the_new_one(hub):
+    """F3: IB may have meant the old file, which the hub didn't hand it this run."""
+    IB.generate_nodelist(hub["db"], hub["config"], hub["league"])
+    (hub["game"] / "inbound" / ib_name(2, 9, 1).upper()).write_bytes(body(2, "Board A"))
+    name = ib_name(2, 1, 1)
+    upload(hub, "A", name, body(2, "Board A"))
+    _say(hub, "A packet from node 2 was signed with a key the roster doesn't hold,\n"
+              "  so it was refused.\n")
+    run_batch(hub)
+    s = hub["Session"]()
+    assert s.query(Packet).filter(Packet.filename == name.upper()).one().game_ignored_run_id is None
+    s.close()

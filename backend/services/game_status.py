@@ -224,6 +224,7 @@ class IgnoredPacket:
     duplicate_of: Optional[str]           # None: a file from an earlier run
     records: List[dict] = field(default_factory=list)   # [{type, src, dst, size}]
     reason: Optional[str] = None          # IB: why its game refused it, in its words
+    source_client_id: Optional[int] = None   # who uploaded it; never sent out
 
 
 @dataclass
@@ -542,6 +543,13 @@ def refused_detail(g: GameView) -> str:
             + f": {newest.reason}")
     if len(g.ignored) > 1:
         text += f" And {len(g.ignored) - 1} more in {IGNORED_WINDOW.days} days."
+    first = min((i.processed_at for i in g.ignored
+                 if i.reason == newest.reason and i.processed_at), default=None)
+    if first and first != newest.processed_at:
+        text += f" First refused for this {first:%Y-%m-%d %H:%M} UTC (looking back {IGNORED_WINDOW.days} days)."
+    if 'named its board "' in newest.reason:
+        text += (" The board's own configuration must name it exactly as the roster does:"
+                 " change the name there, or change it back in the hub.")
     return text
 
 
@@ -650,8 +658,14 @@ def _ignored(db: Session, league_ids: List[int], now: dt.datetime
     for p in rows:
         out.setdefault((p.league_id, p.source_bbs_index), []).append(IgnoredPacket(
             p.filename, p.uploaded_at, p.processed_at, p.game_ignored_run_id,
-            p.game_duplicate_of, records_of(p), p.game_ignored_reason))
+            p.game_duplicate_of, records_of(p), p.game_ignored_reason, p.source_client_id))
     return out
+
+
+def _theirs(lost: List[IgnoredPacket], client: Client) -> List[IgnoredPacket]:
+    """Only what this board uploaded: a node can pass to another board within
+    the window, and the one before's packets are not the new one's (#408 F1)."""
+    return [i for i in lost if i.source_client_id == client.id]
 
 
 def hub_games(db: Session, leagues, hub: str, data_dir: Optional[Path],
@@ -696,7 +710,7 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
             _fill_uploaded(db, s, board)
             if league.game_type == "I":
                 s.game = _ib_view(db, league, board, hub, data_dir, games.get(league.id))
-                lost = [] if is_hub else ignored.get((league.id, board), [])
+                lost = [] if is_hub else _theirs(ignored.get((league.id, board), []), client)
                 if s.game is None and lost:
                     s.game = GameView(source="timecheck")
                 if s.game is not None:
@@ -704,7 +718,7 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
             else:
                 s.game = _sr_view(listings, league, index, hub_index)
                 if not is_hub:
-                    lost = ignored.get((league.id, board), [])
+                    lost = _theirs(ignored.get((league.id, board), []), client)
                     # An ignore is known from the run even when the run got
                     # no BBSINFO or ROUTEINFO stored (#402 F12).
                     if s.game is None and lost:

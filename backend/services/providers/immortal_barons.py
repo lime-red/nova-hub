@@ -44,6 +44,7 @@ from typing import Optional
 from backend.core.clock import utcnow
 from backend.models.database import Client, League, LeagueMembership, Packet
 from backend.services import game_refused
+from backend.services.ib_hub_game import HELD_DIR
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter
 from backend.services.league_games import league_game
@@ -213,6 +214,13 @@ class ImmortalBaronsProvider(GameProvider):
         except OSError:
             roster = None
 
+        # Every packet the game will find, to know whether what it was handed
+        # this run is all of it (game_refused.find's `complete`).
+        try:
+            inventory = {f.name for f in game_inbound.iterdir() if is_packet_file(f)}
+        except OSError:
+            inventory = None
+
         argv = [str(install.binary), *install.ib_args]
         timeout = install.timeout
         logger.info(f"Running Immortal Barons for league {league.league_id}: {' '.join(argv)}")
@@ -224,7 +232,13 @@ class ImmortalBaronsProvider(GameProvider):
         # after applying the rest and writing its outbox. So what it took is
         # marked taken and what it wrote is delivered either way, and the run is
         # still reported failed, which is the alarm the game meant to raise.
-        self._find_refused(league, run_id, result.get("output"), handed, roster)
+        # Only what the game consumed: a file still in its inbound, or set
+        # aside in its held folder, was not refused (F2).
+        consumed = [(p, body) for p, body in handed
+                    if not (game_inbound / p.filename).exists()
+                    and not (data / HELD_DIR / p.filename).exists()]
+        complete = inventory is not None and inventory == {p.filename for p, _ in handed}
+        self._find_refused(league, run_id, result.get("output"), consumed, roster, complete)
         for name, rows in by_name.items():
             for r in rows:
                 r.processed_at = utcnow()
@@ -254,11 +268,11 @@ class ImmortalBaronsProvider(GameProvider):
 
     @staticmethod
     def _find_refused(league: League, run_id: int, output: Optional[str], handed: list,
-                      roster: Optional[str]) -> None:
+                      roster: Optional[str], complete: bool = False) -> None:
         """Mark what the game refused (game_refused, #407). Never fatal: the
         run's own outcome stands whatever this finds."""
         try:
-            refused = game_refused.find(output, handed, roster)
+            refused = game_refused.find(output, handed, roster, complete)
             game_refused.mark(refused, run_id)
         except Exception as e:
             logger.warning(f"Could not tell which packets Immortal Barons {league.full_id} "

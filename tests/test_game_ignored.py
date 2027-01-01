@@ -210,8 +210,10 @@ async def test_a_file_the_game_never_took_is_not_called_ignored(tmp_path, monkey
 # ── Member Status ─────────────────────────────────────────────────────────
 
 def _ignored_from_alpha(w, age=dt.timedelta(minutes=5), twin="555B0301.001", board="02",
-                        uploaded_age=None):
+                        uploaded_age=None, uploader=None):
+    uploader = uploader or {"02": w.alpha, "03": w.bravo}[board]
     p = Packet(filename=f"555B{board}01.001", league_id=w.bre.id, source_bbs_index=board,
+               source_client_id=uploader.id,
                dest_bbs_index="01", sequence_number=1, file_size=1,
                uploaded_at=utcnow() - (uploaded_age or age), processed_at=utcnow() - age,
                game_ignored_run_id=9237, game_duplicate_of=twin,
@@ -556,3 +558,13 @@ def test_a_header_shared_by_several_read_files_names_no_twin(order):
                             "Processing Incoming Data from Node 2", "Duplicate File - Ignoring"])
     ignored, _ = game_ignored.find(transcript, [files[i] for i in order], "B")
     assert [(i.packet.filename, i.duplicate_of) for i in ignored] == [("013B0201.001", None)]
+
+
+def test_a_node_passed_to_another_board_does_not_show_the_one_befores_ignores(world):
+    """#408 F1, for BRE too: Bravo uploaded it from node 02, which Alpha holds now."""
+    w = world
+    from tests.test_league_status import _poll
+    _poll(w, w.bre.id)
+    _healthy_game(w)
+    _ignored_from_alpha(w, uploader=w.bravo)
+    assert _status(w).game.ignored == []

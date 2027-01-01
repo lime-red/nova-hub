@@ -45,6 +45,12 @@ def _even(text) -> str:
     return " ".join(str(text).split())
 
 
+def _storable(text: str) -> str:
+    """Text SQLite can store: JSON lets a packet carry an unpaired surrogate,
+    which would fail the provider's later commit, not this (F5)."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def refusals(output: Optional[str]) -> Dict[int, List[str]]:
     """node -> what IB said of each packet from it that it refused: the part
     of the sentence between the node and "so it was refused". IB wraps its
@@ -79,9 +85,9 @@ def summary(p: dict) -> List[dict]:
     out = []
     for key, value in p.items():
         if isinstance(value, list) and value:
-            out.append({"type": key, "count": len(value)})
+            out.append({"type": _storable(key), "count": len(value)})
         elif isinstance(value, dict) and value:
-            out.append({"type": key, "count": 1})
+            out.append({"type": _storable(key), "count": 1})
     return out
 
 
@@ -93,9 +99,12 @@ def _node(index) -> Optional[int]:
 
 
 def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
-         roster: Optional[str]) -> List[Refused]:
-    """The packets of `handed` (the row, and the bytes the game was given) that
-    the game refused. `roster` is the ibnodes.dat the game ran with, or None."""
+         roster: Optional[str], complete: bool = False) -> List[Refused]:
+    """The packets of `handed` (the row, and the bytes the game was given,
+    each one it consumed) that the game refused. `roster` is the ibnodes.dat
+    the game ran with, or None. `complete`: `handed` is every packet the game
+    found in its inbound. Only then can a refusal that names no board be laid
+    on a node's one packet: a file left from an earlier run may be the one."""
     said = refusals(output)
     names = roster_names(roster)
     parsed = []
@@ -103,6 +112,7 @@ def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
         try:
             p = ib_packet.parse(data)
         except ib_packet.PacketFormatError:
+            complete = False    # it may be the one IB meant
             continue            # not a packet this can read; never marked
         node = ib_packet._int(p.get("FromNode"))
         if node is None:
@@ -114,7 +124,9 @@ def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
 
     out = []
     for packet, p, node in parsed:
-        board = ib_packet._str(p.get("FromBoard"))
+        # The whole name: the display helper cuts it at 64 characters (F4).
+        raw = p.get("FromBoard")
+        board = (raw.strip() or None) if isinstance(raw, str) else None
         reason = None
         for text in said.get(node, []):
             m = NAMED.search(text)
@@ -122,7 +134,7 @@ def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
                 if board is not None and m.group(1) == board:
                     reason = text
                     break
-            elif per_node[node] == 1:
+            elif complete and per_node[node] == 1:
                 reason = text
                 break
         if reason is None and node in names and board is not None \
@@ -130,8 +142,8 @@ def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
             reason = (f'named its board "{board}", but the roster calls node {node} '
                       f'"{names[node]}"')
         if reason is not None:
-            out.append(Refused(packet, f"A packet from node {node} {reason}, so it was refused.",
-                               summary(p)))
+            out.append(Refused(packet, _storable(
+                f"A packet from node {node} {reason}, so it was refused."), summary(p)))
     return out
 
 

@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.database import Packet, TrafficSighting
 from backend.services import bre_packet
-from backend.services.attack_trace import Hop, _bbs, _earliest
+from backend.services.attack_trace import Hop, _bbs, _earliest, ignored_by_hub
 
 # Funded, 72 hours to arrive, up to 5 days on the target; with room to spare.
 GOOIE_LIFETIME = timedelta(days=12)
@@ -60,6 +60,7 @@ class Event:
     stamp: Optional[datetime] = None
     at_hub: Optional[datetime] = None
     delivered: Optional[datetime] = None
+    ignored: bool = False      # reached the hub only in a packet its game ignored (#402)
     chain: Optional[str] = None
     role: Optional[str] = None
     hops: List[Hop] = field(default_factory=list)
@@ -69,6 +70,8 @@ class Event:
     def stage(self) -> str:
         if self.delivered:
             return "delivered"
+        if self.ignored:
+            return "ignored by the hub game"
         return "awaiting pickup" if self.at_hub else "not seen"
 
 
@@ -127,21 +130,30 @@ class Journey:
     @property
     def stage(self) -> str:
         if self.is_gooie:
-            kinds = {e.kind for e in self.events}
+            # Progress comes only from what the hub's game took (#402 F13).
+            if self.events[-1].ignored:
+                return ("result ignored by the hub game"
+                        if self.events[-1].role == bre_packet.RESULT
+                        else "ignored by the hub game")
+            kinds = {e.kind for e in self.events if not e.ignored}
             if "Gooie Destroyed" in kinds:
                 return "destroyed"
-            if self.results:
+            if any(not e.ignored for e in self.results):
                 return "active"
-            if self.send:
+            if self.send and not self.send.ignored:
                 return "arrived" if self.send.delivered else "launched"
             return "warned" if "Gooie Warning" in kinds else "funded"
         if not self.expects_result:
             return self.first.stage
         if self.result_delivered:
             return "result delivered"
+        if any(r.ignored for r in self.results):
+            return "result ignored by the hub game"
         if self.result_at_hub:
             return "result awaiting pickup"
-        return "awaiting result" if self.send and self.send.delivered else "awaiting pickup"
+        if self.send and self.send.delivered:
+            return "awaiting result"
+        return "ignored by the hub game" if self.send and self.send.ignored else "awaiting pickup"
 
 
 def events(db: Session, hub_index: str, league_id: Optional[int] = None,
@@ -178,8 +190,12 @@ def events(db: Session, hub_index: str, league_id: Optional[int] = None,
         # runs it, and a packet the hub's game wrote reached the hub when it was
         # collected.
         taken = p.processed_at if dest == hub else p.downloaded_at
+        # The hub's game threw it away: it was never taken (#402).
+        ignored = ignored_by_hub(p, dest, hub)
+        if ignored:
+            taken = None
         at_hub = (p.processed_at or p.uploaded_at) if source == hub else p.uploaded_at
-        e.hops.append(Hop(False, p.id, p.filename, source, dest, at_hub, taken))
+        e.hops.append(Hop(False, p.id, p.filename, source, dest, at_hub, taken, ignored))
         e.at_hub = _earliest(e.at_hub, at_hub)
         if dest == s.to_planet and taken:
             e.delivered = _earliest(e.delivered, taken)
@@ -187,6 +203,9 @@ def events(db: Session, hub_index: str, league_id: Optional[int] = None,
     out = list(by_key.values())
     for e in out:
         e.hops.sort(key=lambda h: h.at_hub or datetime.min)
+        # Ignored only if every copy the hub holds was: a replay the game threw
+        # away doesn't undo an accepted copy.
+        e.ignored = bool(e.hops) and all(h.ignored for h in e.hops)
     _name_recipients(db, out)
     out.sort(key=lambda e: e.at_hub or datetime.min)
     return out
@@ -220,7 +239,10 @@ def _pairs(group: List[Event]) -> List[Journey]:
     for e in group:
         if e.role == bre_packet.SEND:
             j = Journey([e], expects_result=True)
-            open_sends.append(j)
+            # A send the hub's game threw away never ran, so no result is its
+            # (#402); it still shows as a journey of its own.
+            if not e.ignored:
+                open_sends.append(j)
             out.append(j)
         elif e.role == bre_packet.RESULT:
             first = e.hops[0].packet_id if e.hops else None

@@ -473,6 +473,14 @@ class Hop:
     dest_bbs: int
     at_hub: Optional[datetime]
     taken: Optional[datetime]
+    # The hub's own game threw this packet away as a duplicate (#402): it
+    # reached the hub and went no further.
+    ignored: bool = False
+
+
+def ignored_by_hub(p, dest: int, hub: int) -> bool:
+    """A packet for the hub's own board that the hub's game ignored (#402)."""
+    return dest == hub and getattr(p, "game_ignored_run_id", None) is not None
 
 
 @dataclass
@@ -493,6 +501,9 @@ class Journey:
     attack_delivered: Optional[datetime] = None
     result_at_hub: Optional[datetime] = None
     result_delivered: Optional[datetime] = None
+    # A copy reached the hub only in a packet its game ignored (#402).
+    attack_ignored: bool = False
+    result_ignored: bool = False
     lost_attack_days: int = DEFAULT_LOST_ATTACK_DAYS
     game_type: str = "B"
     # The attacker's board clock minus the hub's; None if never measured.
@@ -516,10 +527,14 @@ class Journey:
             return "result delivered"
         if self.unheld_relay_to is not None:
             return "relay not held"
+        if self.result_ignored:
+            return "result ignored by the hub game"
         if self.result_at_hub:
             return "result awaiting pickup"
         if self.attack_delivered:
             return "awaiting result"
+        if self.attack_ignored:
+            return "attack ignored by the hub game"
         if self.attack_at_hub:
             return "attack awaiting pickup"
         return "not seen"
@@ -703,6 +718,10 @@ def _unheld(db: Session, out: List["Journey"], hub: Optional[int]) -> None:
     for j in out:
         if j.result_delivered:
             continue
+        # The hub's game threw the leg away (#402): that, not a lost relay, is
+        # why there is none.
+        if j.result_ignored or (j.attack_ignored and not j.result_at_hub):
+            continue
         if j.result_at_hub:
             since, to = j.result_at_hub, j.from_planet
         elif j.to_planet == hub and j.attack_delivered:
@@ -783,12 +802,16 @@ def journeys(db: Session, hub_index: str, league_id: Optional[int] = None,
         # A packet for the hub's own board is taken when the hub's game runs it;
         # any other is taken when that board's client downloads it.
         taken = p.processed_at if dest == hub else p.downloaded_at
+        # The hub's game threw it away: it was never taken (#402).
+        ignored = ignored_by_hub(p, dest, hub)
+        if ignored:
+            taken = None
         # A packet the hub's own game wrote reached the hub when it was
         # collected. uploaded_at is not that: the collector reuses the row when
         # a sequence number wraps, and uploaded_at keeps the first packet's time.
         source = _bbs(p.source_bbs_index)
         at_hub = (p.processed_at or p.uploaded_at) if source == hub else p.uploaded_at
-        j.hops.append(Hop(s.is_result, p.id, p.filename, source, dest, at_hub, taken))
+        j.hops.append(Hop(s.is_result, p.id, p.filename, source, dest, at_hub, taken, ignored))
         # The earliest sighting that named them: what they were when launched.
         j.attacker_name = j.attacker_name or s.attacker_name
         j.target_name = j.target_name or s.target_name
@@ -814,6 +837,11 @@ def journeys(db: Session, hub_index: str, league_id: Optional[int] = None,
     clocks = _clock_observations(db, {j.league_id for j in timed}, hub) if timed else {}
     for j in out:
         j.hops.sort(key=lambda h: (h.at_hub or datetime.min, h.is_result))
+        # A leg is ignored only if every copy of it the hub holds was: a replay
+        # the game threw away doesn't undo an accepted copy, or its relay.
+        for result, attr in ((False, "attack_ignored"), (True, "result_ignored")):
+            hops = [h for h in j.hops if h.is_result == result]
+            setattr(j, attr, bool(hops) and all(h.ignored for h in hops))
         when = j.attack_at_hub or j.launched
         if when and j.game_type in ("B", "F"):
             j.attacker_clock = _clock_at(clocks.get((j.league_id, j.from_planet)), when)

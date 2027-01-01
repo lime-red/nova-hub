@@ -869,6 +869,11 @@
             "title": "Filename",
             "type": "string"
           },
+          "ignored": {
+            "default": false,
+            "title": "Ignored",
+            "type": "boolean"
+          },
           "is_result": {
             "title": "Is Result",
             "type": "boolean"
@@ -2404,6 +2409,14 @@
             ],
             "title": "Hub Version"
           },
+          "ignored": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IgnoredPacketInfo"
+            },
+            "title": "Ignored",
+            "type": "array"
+          },
           "last_accepted": {
             "anyOf": [
               {
@@ -3098,6 +3111,103 @@
           "reason"
         ],
         "title": "IbHeldPacket",
+        "type": "object"
+      },
+      "IgnoredPacketInfo": {
+        "description": "A packet the hub's own BRE or FE threw away as a duplicate (#402).",
+        "properties": {
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Of"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "processed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processed At"
+          },
+          "records": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IgnoredRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          }
+        },
+        "required": [
+          "filename"
+        ],
+        "title": "IgnoredPacketInfo",
+        "type": "object"
+      },
+      "IgnoredRecord": {
+        "description": "One record of an ignored file, as a transcript lists it.",
+        "properties": {
+          "dst": {
+            "title": "Dst",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "src": {
+            "title": "Src",
+            "type": "integer"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "src",
+          "dst",
+          "size"
+        ],
+        "title": "IgnoredRecord",
         "type": "object"
       },
       "ImageCheck": {

@@ -19,6 +19,7 @@ class AttackHop(BaseModel):
     dest_bbs: Optional[int] = None
     at_hub: Optional[str] = None
     taken: Optional[str] = None
+    ignored: bool = False  # the hub's own game threw the packet away (#402)
 
 
 class AttackJourney(BaseModel):

@@ -44,6 +44,9 @@ STOPPED_AFTER = dt.timedelta(hours=1)        # no listing of this league
 BACKLOG_AFTER = dt.timedelta(days=1)         # oldest waiting packet
 SILENT_AFTER = dt.timedelta(days=2)          # the game's last recon from the board
 DIRECT_WINDOW = dt.timedelta(days=7)         # direct board-to-board packets counted
+# A packet the hub's game threw away as a duplicate (#402): what it held is lost
+# to the hub's game for good, so it is shown for as long as direct packets are.
+IGNORED_WINDOW = DIRECT_WINDOW
 # IB runs its planetary step every few minutes (the docs say 15), and every run
 # answers the probes waiting for it, so hours without one mean its maintenance
 # is not running. Two days, BRE's figure, hid a board whose maintenance never ran.
@@ -60,6 +63,7 @@ STATES = {
     "backlog": "Packets piling up",
     "held": "Hub is holding its packets",
     "below_min": "Below the league's minimum version",
+    "packet_ignored": "Hub game ignored a packet from it",
     "game_silent": "Hub game has not heard from it",
     "rules_pending": "Updated; waiting for the hub's next packet",
     "other_rules": "Ruleset differs from the league's",
@@ -204,6 +208,19 @@ class GameView:
     protocol_held: bool = False
     round_trip_days: Optional[float] = None
     round_trip_seen: Optional[dt.datetime] = None
+    # BRE, FE: the board's packets the hub's game threw away as duplicates
+    # within IGNORED_WINDOW, newest first (game_ignored, #402).
+    ignored: List["IgnoredPacket"] = field(default_factory=list)
+
+
+@dataclass
+class IgnoredPacket:
+    filename: str
+    uploaded_at: Optional[dt.datetime]
+    processed_at: Optional[dt.datetime]
+    run_id: Optional[int]
+    duplicate_of: Optional[str]           # None: a file from an earlier run
+    records: List[dict] = field(default_factory=list)   # [{type, src, dst, size}]
 
 
 @dataclass
@@ -514,6 +531,21 @@ def _state(s: LeagueStatus, now: dt.datetime, since: Optional[dt.datetime],
     return game_state(s, is_hub)
 
 
+def ignored_detail(g: GameView) -> str:
+    """The newest ignored packet, what it held, and what it was taken for."""
+    newest = g.ignored[0]
+    kinds = list(dict.fromkeys(r.get("type") for r in newest.records if r.get("type")))
+    text = (f"{newest.filename}" + (f" ({', '.join(kinds)})" if kinds else "")
+            + " was ignored as a duplicate of "
+            + (newest.duplicate_of or "a file it had already read")
+            + (f" {newest.processed_at:%Y-%m-%d %H:%M} UTC" if newest.processed_at else ""))
+    if len(g.ignored) > 1:
+        text += f", and {len(g.ignored) - 1} more in {IGNORED_WINDOW.days} days"
+    if g.routing_missing:
+        text += "; routing information missing"
+    return text
+
+
 def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
     """The state from the game's view alone: what anyone in the league may see."""
     g = s.game
@@ -525,6 +557,8 @@ def game_state(s: LeagueStatus, is_hub: bool) -> Tuple[str, Optional[str]]:
                             + (f". It was told: {g.notice}" if g.notice else ""))
         if ib_hub_game.below(g.version, g.min_version):
             return "below_min", f"{g.version}, league requires {g.min_version}"
+    if g is not None and not is_hub and g.ignored:
+        return "packet_ignored", ignored_detail(g)
     if g is not None and not is_hub:
         if not g.heard:
             return "game_silent", ("no recons received" if g.source == "bbsinfo"
@@ -584,6 +618,26 @@ def hub_ib_stated(db: Session, league: League, hub: str, data_dir: Optional[Path
     return None, None
 
 
+def _ignored(db: Session, league_ids: List[int], now: dt.datetime
+             ) -> Dict[Tuple[int, str], List[IgnoredPacket]]:
+    """(league id, board) -> its packets the hub's game ignored lately, newest
+    ignore first, timed from the run that ignored them (a packet can wait days
+    for its game). One read for every row: few packets are ever marked."""
+    from backend.services.game_ignored import records_of
+    out: Dict[Tuple[int, str], List[IgnoredPacket]] = {}
+    if not league_ids:
+        return out
+    rows = (db.query(Packet)
+            .filter(Packet.league_id.in_(league_ids), Packet.game_ignored_run_id != None,
+                    Packet.processed_at >= now - IGNORED_WINDOW)
+            .order_by(Packet.processed_at.desc(), Packet.id.desc()).all())
+    for p in rows:
+        out.setdefault((p.league_id, p.source_bbs_index), []).append(IgnoredPacket(
+            p.filename, p.uploaded_at, p.processed_at, p.game_ignored_run_id,
+            p.game_duplicate_of, records_of(p)))
+    return out
+
+
 def hub_games(db: Session, leagues, hub: str, data_dir: Optional[Path],
               config: Optional[dict]) -> Dict[int, "ib_hub_game.HubGame"]:
     """league id -> the hub's IB game, for each IB league that has one."""
@@ -607,6 +661,7 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
     hub = _hex(hub_index)
     games = hub_games(db, {l.id: l for _, l, _ in pairs}.values(), hub, data_dir, config)
     listings = _latest_listings(db, sorted({l.id for _, l, _ in pairs if l.game_type != "I"}))
+    ignored = _ignored(db, sorted({l.id for _, l, _ in pairs if l.game_type != "I"}), now)
     last_polls = dict(db.query(ClientLeaguePoll.client_id, func.max(ClientLeaguePoll.last_poll_at))
                       .filter(ClientLeaguePoll.client_id.in_({c.id for c, _, _ in pairs}))
                       .group_by(ClientLeaguePoll.client_id).all())
@@ -627,8 +682,15 @@ def statuses(db: Session, pairs: List[Tuple[Client, League, Optional[LeagueMembe
                 s.game = _ib_view(db, league, board, hub, data_dir, games.get(league.id))
             else:
                 s.game = _sr_view(listings, league, index, hub_index)
-                if s.game is not None and not is_hub:
-                    _fill_direct(db, league, s.game, board, hub)
+                if not is_hub:
+                    lost = ignored.get((league.id, board), [])
+                    # An ignore is known from the run even when the run got
+                    # no BBSINFO or ROUTEINFO stored (#402 F12).
+                    if s.game is None and lost:
+                        s.game = GameView(source="bbsinfo")
+                    if s.game is not None:
+                        _fill_direct(db, league, s.game, board, hub)
+                        s.game.ignored = lost
         s.state, s.state_detail = _state(s, now, since, is_hub)
         out.append(s)
     return out

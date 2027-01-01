@@ -112,6 +112,17 @@ export interface WaitingPacket {
   processed_at: string | null
 }
 
+// A packet the hub's own BRE or FE threw away as a duplicate (#402), and the
+// records it held, as the game's transcript would list them.
+export interface IgnoredPacket {
+  filename: string
+  uploaded_at: string | null
+  processed_at: string | null
+  run_id: number | null
+  duplicate_of: string | null   // null: a file from an earlier run
+  records: { type: string; src: number; dst: number; size: number }[]
+}
+
 // What the hub's copy of the game says about a BBS, as the league's players see it.
 export interface GameView {
   source: 'bbsinfo' | 'timecheck'
@@ -137,11 +148,13 @@ export interface GameView {
   protocol_held?: boolean
   round_trip_days?: number | null
   round_trip_seen?: string | null
+  // BRE, FE: its packets the hub's game ignored lately, newest first
+  ignored?: IgnoredPacket[]
 }
 
 export type LeagueState =
   | 'not_polling' | 'offline' | 'stopped_polling' | 'backlog'
-  | 'held' | 'below_min' | 'game_silent' | 'routes_around_hub' | 'rules_pending' | 'other_rules' | 'out_of_date'
+  | 'held' | 'below_min' | 'packet_ignored' | 'game_silent' | 'routes_around_hub' | 'rules_pending' | 'other_rules' | 'out_of_date'
   | 'ok' | 'not_member'
 
 // One BBS in one league. `restricted`: a sysop's view of a BBS they do not
@@ -864,6 +877,7 @@ export interface AttackHop {
   dest_bbs: number | null
   at_hub: string | null
   taken: string | null
+  ignored?: boolean   // the hub's own game threw the packet away (#402)
 }
 
 export type AttackStage =
@@ -871,6 +885,8 @@ export type AttackStage =
   | 'result awaiting pickup'
   | 'awaiting result'
   | 'attack awaiting pickup'
+  | 'result ignored by the hub game'
+  | 'attack ignored by the hub game'
   | 'relay not held'
   | 'not seen'
 

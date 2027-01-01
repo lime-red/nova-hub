@@ -89,7 +89,7 @@ async def list_traffic(
             hops=[AttackHop(is_result=e.role == bre_packet.RESULT, packet_id=h.packet_id,
                             filename=h.filename, source_bbs=h.source_bbs,
                             dest_bbs=h.dest_bbs, at_hub=_iso(h.at_hub),
-                            taken=_iso(h.taken)) for h in e.hops],
+                            taken=_iso(h.taken), ignored=h.ignored) for h in e.hops],
         )
 
     out = []

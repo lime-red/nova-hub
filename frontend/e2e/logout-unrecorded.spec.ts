@@ -32,3 +32,17 @@ test('a recorded sign-out shows no warning', async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.locator('.alert-error')).toHaveCount(0)
 })
+
+test('an unrecorded sign-out that another tab undid still warns, and says so', async ({ page, context }) => {
+  // The 503 leaves the cookie in place: the same as another tab's renewal
+  // landing before the login page asks who is signed in.
+  await page.route('**/management/api/v1/auth/logout', (route) => route.fulfill({
+    status: 503, contentType: 'application/json',
+    body: JSON.stringify({ detail: 'Signed out here, but the hub could not record it' }),
+  }))
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Logout' }).click()
+  await expect(page).toHaveURL(/\/login\?logout=unrecorded/)
+  await expect(page.locator('.alert-error')).toContainText('signed this browser back in')
+  expect((await context.cookies()).some((c) => c.name === 'nova_hub_session')).toBe(true)
+})

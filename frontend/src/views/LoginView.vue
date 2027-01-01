@@ -50,11 +50,12 @@ const SSO_ERRORS: Record<string, string> = {
     relink_invalid: "That link is not valid. Check you copied all of it.",
 };
 // AppLayout's sign-out sends ?logout=unrecorded when the hub could not record it.
-const logoutWarning = computed(() =>
-    route.query.logout === "unrecorded"
-        ? "You are signed out in this tab, but the hub could not record it. Close the console's other tabs: until the session expires, one of them could sign this browser back in."
-        : null,
-);
+const logoutWarning = computed(() => {
+    if (route.query.logout !== "unrecorded") return null;
+    return authStore.isAuthenticated
+        ? "The hub could not record your sign-out, and another tab of the console has already signed this browser back in. Close the console's other tabs and sign out again."
+        : "You are signed out in this tab, but the hub could not record it. Close the console's other tabs: until the session expires, one of them could sign this browser back in.";
+});
 const ssoError = computed(() => {
     const code = route.query.sso_error as string | undefined;
     return code ? SSO_ERRORS[code] || "Sign-in failed. Please try again." : null;

@@ -165,13 +165,13 @@ function roundTrip(days: number): string {
           </td>
           <td>
             <span class="badge" :class="badge(r)">{{ r.state_label }}</span>
-            <div v-if="r.state_detail" class="sub">{{ r.state_detail }}</div>
+            <div v-if="r.state_detail" class="sub diagnostic">{{ r.state_detail }}</div>
             <details v-for="p in r.game?.ignored ?? []" :key="p.filename + p.run_id" class="sub ignored">
               <summary>
                 What <span class="font-mono">{{ p.filename }}</span> held
                 <span v-if="p.run_id">(<router-link :to="`/processing/${p.run_id}`">run #{{ p.run_id }}</router-link>)</span>
               </summary>
-              <div v-if="p.reason">
+              <div v-if="p.reason" class="diagnostic">
                 {{ p.reason }}
                 <span v-if="p.processed_at" :title="at(p.processed_at)">({{ ago(p.processed_at) }})</span>
               </div>
@@ -218,6 +218,11 @@ function roundTrip(days: number): string {
 }
 .nowrap {
   white-space: nowrap;
+}
+/* IB's names can differ only in their spaces (#408 F8). */
+.diagnostic {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .ignored summary {
   cursor: pointer;

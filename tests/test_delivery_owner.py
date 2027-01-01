@@ -179,3 +179,22 @@ def test_the_new_holders_queue_does_not_count_the_last_holders_mail(hub):
     game_status._fill_queue(db, s, "02")
     assert s.waiting == 0
 
+
+
+def test_a_nodelist_republished_for_the_new_holder_is_not_left_quarantined(hub, tmp_path):
+    """#416 F9: the last holder left with its nodelist unread, so the row was
+    quarantined; the fresh one published for the newcomer must be listed."""
+    from backend.services.league_utils import quarantine_deliveries
+    client, db, league, data_dir = hub
+    nodelist = tmp_path / "BRNODES.555"
+    nodelist.write_bytes(b"nodes v1")
+    publish_nodelist(db, data_dir, league, None, nodelist)
+    old = db.query(LeagueMembership).filter(LeagueMembership.bbs_index == 2).one()
+    assert quarantine_deliveries(db, old) == 1
+    db.commit()
+    _, new, headers = _hand_board_02_to_a_newcomer(client, db, league)
+    nodelist.write_bytes(b"nodes v2")
+    publish_nodelist(db, data_dir, league, None, nodelist)
+    db.expire_all()
+    row = db.query(Packet).filter(Packet.filename == "BRNODES.555").one()
+    assert row.dest_client_id == new.id and not row.has_error and row.error_message is None

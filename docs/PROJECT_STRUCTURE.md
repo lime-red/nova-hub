@@ -194,8 +194,12 @@ python run.py
 
 ### Production
 ```bash
-uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+uvicorn main:app --host 127.0.0.1 --port 8000
 ```
+
+One worker only, as `deploy/nova-hub.service.j2` runs it: processing is
+serialised by a lock inside the process, and the background loops
+(retention, recon requests, member watch) run once per process.
 
 ### Client
 ```bash

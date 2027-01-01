@@ -7,7 +7,8 @@ and the hub kept no record of who held an index when. So a waiting row is
 given its board's holder now only where the packets themselves show that
 holder had the board when the row was made: the last upload from that board
 at or before the row was the holder's own (uploads record their client since
-December 2026). A row with a holder but no such evidence is quarantined
+December 2026), and the holder sent from no other board of the league between
+that upload and the row (it didn't move away and back, #416 F1). A row with a holder but no such evidence is quarantined
 (has_error, with the reason): no one can collect it, and retention lets it
 go. Rows with no holder are left as they are; no one can collect those
 either. Downloaded rows are history and are left alone (#416 F1).
@@ -32,19 +33,36 @@ depends_on = None
 OWNER_UNKNOWN = "delivery owner unknown: made before #409 recorded it"
 
 
-def _evidence(bind) -> dict:
-    """(league id, board hex) -> ([upload times], [uploading clients]),
-    oldest first: who sent from each board, and when."""
-    out: dict = {}
+def _evidence(bind):
+    """Who sent from each board, and when, oldest first:
+    (league id, board hex) -> ([upload times], [uploading clients]), and
+    (league id, client) -> [(upload time, board hex)]."""
+    by_board: dict = {}
+    by_client: dict = {}
     for r in bind.execute(sa.text(
             "SELECT league_id, source_bbs_index, source_client_id, uploaded_at FROM packets "
             "WHERE source_client_id IS NOT NULL AND uploaded_at IS NOT NULL "
             "ORDER BY uploaded_at, id")):
-        times, clients = out.setdefault((r.league_id, (r.source_bbs_index or "").upper()),
-                                        ([], []))
+        board = (r.source_bbs_index or "").upper()
+        times, clients = by_board.setdefault((r.league_id, board), ([], []))
         times.append(str(r.uploaded_at))
         clients.append(r.source_client_id)
-    return out
+        by_client.setdefault((r.league_id, r.source_client_id), []).append(
+            (str(r.uploaded_at), board))
+    return by_board, by_client
+
+
+def _proved(row, board, client_id, by_board, by_client) -> bool:
+    """The last upload from `board` at or before the row was `client_id`'s,
+    and `client_id` sent from no other board between it and the row."""
+    at_row = str(row.uploaded_at)
+    times, clients = by_board.get(board, ([], []))
+    at = bisect.bisect_right(times, at_row)
+    if at == 0 or clients[at - 1] != client_id:
+        return False
+    since = times[at - 1]
+    return not any(since < t <= at_row and b != board[1]
+                   for t, b in by_client.get((board[0], client_id), ()))
 
 
 def upgrade() -> None:
@@ -61,19 +79,16 @@ def upgrade() -> None:
         "AND (has_error = 0 OR has_error IS NULL)")).fetchall()
     if not waiting:
         return
-    evidence = _evidence(bind)
+    by_board, by_client = _evidence(bind)
     for row in waiting:
         board = (row.league_id, (row.dest_bbs_index or "").upper())
         found = holder.get(board)
         if found is None:
             continue          # no one holds the board: no one can collect it
         client_id, joined_at = found
-        proved = False
-        if row.uploaded_at is not None and not (
-                joined_at is not None and str(joined_at) > str(row.uploaded_at)):
-            times, clients = evidence.get(board, ([], []))
-            at = bisect.bisect_right(times, str(row.uploaded_at))
-            proved = at > 0 and clients[at - 1] == client_id
+        proved = (row.uploaded_at is not None
+                  and not (joined_at is not None and str(joined_at) > str(row.uploaded_at))
+                  and _proved(row, board, client_id, by_board, by_client))
         if proved:
             bind.execute(sa.text("UPDATE packets SET dest_client_id = :c WHERE id = :i"),
                          {"c": client_id, "i": row.id})

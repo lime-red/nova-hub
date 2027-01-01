@@ -126,10 +126,18 @@ async def lifespan(app: FastAPI):
     # First, what a run claimed and never finished with (the hub stopped
     # mid-run): back into inbound, or those packets' files are never read (#416 F4).
     from backend.services.providers.sr_games import SRGamesProvider
+    claims_db = get_session()
     try:
-        SRGamesProvider.recover_claims(config.get("server", {}).get("data_dir", "./data"))
+        def committed(name, digest):
+            return claims_db.query(Packet.id).filter(
+                Packet.filename == name, Packet.checksum == digest,
+                Packet.processed_at != None).first() is not None  # noqa: E711
+        SRGamesProvider.recover_claims(config.get("server", {}).get("data_dir", "./data"),
+                                       committed)
     except Exception:
         logger.exception("Could not put back abandoned claims")
+    finally:
+        claims_db.close()
     pending_db = get_session()
     try:
         if pending_db.query(Packet.id).filter(Packet.processed_at == None).first():

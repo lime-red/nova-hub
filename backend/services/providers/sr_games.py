@@ -192,8 +192,12 @@ class SRGamesProvider(GameProvider):
                 if name in archived:
                     continue      # the same bytes, already routed
                 src = claimed.get(name)
-                if src is not None and not src.exists():
-                    src = None
+                if src is None or not src.exists():
+                    # Claimed and matched, then gone: never a delivery (#416 F10).
+                    packet.has_error = True
+                    packet.error_message = "its claimed file vanished before it was archived"
+                    logger.error(f"{packet.filename} (row {packet.id}): {packet.error_message}")
+                    continue
 
                 if src:
                     # If direct routed (not for hub), copy to outbound first
@@ -202,14 +206,20 @@ class SRGamesProvider(GameProvider):
                         shutil.copy2(src, dst_outbound)
                         logger.info(f"Direct routed packet {src.name} copied to outbound for BBS {packet.dest_bbs_index}")
 
+                    # A copy: the claim stays until the rows are committed, so
+                    # a hub that stops before the commit still has it to put
+                    # back (#416 F11).
                     dst = hub_processed_dir / src.name
-                    src.rename(dst)
+                    shutil.copy2(src, dst)
                     archived.add(name)
                     logger.info(f"Archived to hub processed: {src.name}")
-                else:
-                    logger.warning(f"Could not find file in hub inbound to archive: {packet.filename}")
 
             service.db.commit()
+            for name in archived:
+                try:
+                    claimed[name].unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.error(f"Could not remove the claim of {name} after archiving it: {exc}")
 
             # Step 4: Collect outbound packets from game outbound directory
             await service.collect_outbound_packets(league, run_id, game_outbound_dir)
@@ -285,10 +295,13 @@ class SRGamesProvider(GameProvider):
             pass
 
     @classmethod
-    def recover_claims(cls, data_dir) -> int:
+    def recover_claims(cls, data_dir, committed=None) -> int:
         """At startup, before any run: put back what runs claimed and never
         archived or returned (the hub stopped mid-run, #416 F4), so the next
-        run finds it. Returns the files looked at. Never raises."""
+        run finds it. A claim whose run committed it already (the hub stopped
+        between the commit and removing the claim, F11) is only removed: it is
+        archived. `committed(name, sha256)` says which those are. Returns the
+        files looked at. Never raises."""
         root = Path(data_dir) / "packets"
         claims = root / "claimed"
         seen = 0
@@ -303,6 +316,14 @@ class SRGamesProvider(GameProvider):
             except OSError as exc:
                 logger.error(f"Could not read abandoned claims in {folder}: {exc}")
                 continue
+            for key, path in list(files.items()):
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    if committed is not None and committed(path.name.upper(), digest):
+                        path.unlink()
+                        del files[key]
+                except Exception as exc:
+                    logger.error(f"Could not check the abandoned claim {path}: {exc}")
             if files:
                 logger.warning(f"Putting back {len(files)} file(s) claimed by run "
                                f"{folder.name}, which never finished")

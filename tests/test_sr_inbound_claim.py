@@ -43,6 +43,7 @@ def _batch(tmp_path, monkeypatch, game_run):
 
     async def run():
         return await sr_games.SRGamesProvider().process_league(service, league, [packet], 77)
+    run.service = service
     return data, run
 
 
@@ -200,3 +201,61 @@ def test_a_failed_upload_write_leaves_no_partial_file(hub, monkeypatch):
         upload(hub, "A", ib_name(2, 1, 1), b"{}")
     inbound = hub["data"] / "packets" / "inbound"
     assert inbound.is_dir() and not [p for p in inbound.iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.asyncio
+async def test_a_commit_that_fails_leaves_the_claim_to_put_back(tmp_path, monkeypatch):
+    """#416 F11: archiving copies; the claim goes only once the rows are
+    committed. A failed commit (as a hub stopping there) puts it back."""
+    async def bre(install):
+        for f in install.inbound.iterdir():
+            f.unlink()
+        return {"status": "success", "output": ""}
+
+    data, run = _batch(tmp_path, monkeypatch, bre)
+    run.service.db.commit = MagicMock(side_effect=RuntimeError("database gone"))
+    assert (await run())["status"] == "error"
+    assert (_inbound(data) / NAME).read_bytes() == b"first"
+    assert not (data / "packets" / "claimed" / "77").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_file_that_vanishes_is_never_a_delivery(tmp_path, monkeypatch):
+    """#416 F10: matched and claimed, then gone before archiving: the row is
+    marked, not committed as delivered."""
+    import backend.services.providers.sr_games as sr_games
+    captured = {}
+    real = sr_games.SRGamesProvider.process_league
+
+    async def spy(self, service, league, packets, run_id):
+        captured["packets"] = packets
+        return await real(self, service, league, packets, run_id)
+    monkeypatch.setattr(sr_games.SRGamesProvider, "process_league", spy)
+
+    data = None
+
+    async def bre(install):
+        for f in install.inbound.iterdir():
+            f.unlink()
+        (data / "packets" / "claimed" / "77" / NAME).unlink()
+        return {"status": "success", "output": ""}
+
+    data, run = _batch(tmp_path, monkeypatch, bre)
+    await run()
+    row, = captured["packets"]
+    assert row.has_error is True and "vanished" in row.error_message
+
+
+def test_a_claim_whose_run_committed_it_is_removed_not_put_back(tmp_path):
+    """#416 F11: the hub stopped between the commit and removing the claim;
+    putting it back would have it read again."""
+    from backend.services.providers.sr_games import SRGamesProvider
+    packets = tmp_path / "packets"
+    (packets / "claimed" / "77").mkdir(parents=True)
+    (packets / "claimed" / "77" / NAME).write_bytes(b"done")
+    (packets / "claimed" / "77" / "013B0301.001").write_bytes(b"pending")
+    done = hashlib.sha256(b"done").hexdigest()
+    SRGamesProvider.recover_claims(tmp_path, lambda name, digest: (name, digest) == (NAME, done))
+    assert not (packets / "inbound" / NAME).exists()
+    assert (packets / "inbound" / "013B0301.001").read_bytes() == b"pending"
+    assert not (packets / "claimed" / "77").exists()

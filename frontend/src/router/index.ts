@@ -165,8 +165,11 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
-  // Redirect to dashboard if already authenticated and trying to access login
-  if (to.name === 'login' && authStore.isAuthenticated) {
+  // Redirect to dashboard if already authenticated and trying to access login,
+  // except after a sign-out the hub couldn't record: there, being signed in
+  // again (another tab renewed the session) is what the page warns about,
+  // and it must stay to say so (#412 F4).
+  if (to.name === 'login' && authStore.isAuthenticated && to.query.logout !== 'unrecorded') {
     next({ name: 'dashboard' })
     return
   }

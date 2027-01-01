@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from backend.api.management.auth import user_response
 from backend.api.management.claim import public_url, utc
 from backend.core.database import get_db
-from backend.core.security import get_password_hash, require_admin, validate_password
+from backend.core.security import end_sessions, get_password_hash, require_admin, validate_password
 from backend.logging_config import get_logger
 from backend.models.database import RelinkLink, SysopUser
 from backend.schemas.common import MessageResponse
@@ -171,6 +171,7 @@ async def update_user(
         if request.username != user.username:
             audit.record(db, "user.renamed", actor=current_user, target=user,
                          detail=f"{user.username} -> {request.username}", request=http_request)
+            end_sessions(user)      # a session names its account by username
         user.username = request.username
 
     if request.password:
@@ -179,6 +180,7 @@ async def update_user(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         user.hashed_password = get_password_hash(request.password)
+        end_sessions(user)
         audit.record(db, "user.password_set", actor=current_user, target=user,
                      request=http_request)
 
@@ -194,6 +196,8 @@ async def update_user(
         if user.id == current_user.id and not request.is_active:
             raise HTTPException(status_code=400, detail="Cannot disable your own account")
         user.is_active = request.is_active
+        if not request.is_active:
+            end_sessions(user)      # enabling again must not bring them back
         audit.record(db, "user.enabled" if request.is_active else "user.disabled",
                      actor=current_user, target=user, request=http_request)
 
@@ -322,7 +326,7 @@ async def unlink_identity(
     Disconnect this account's provider sign-in (admin only).
 
     It can no longer sign in through the provider until a re-link link is used.
-    Sessions already open last until they expire. Refused for an account that
+    Its open sessions end (#411). Refused for an account that
     would then have no way in at all, unless it is not your own.
     """
     user = _user_or_404(db, user_id)
@@ -332,6 +336,7 @@ async def unlink_identity(
         raise HTTPException(status_code=400,
                             detail="That would leave your own account with no way to sign in")
     user.idp_subject = None
+    end_sessions(user)
     audit.record(db, "account.unlinked", actor=current_user, target=user, request=http_request)
     db.commit()
     db.refresh(user)

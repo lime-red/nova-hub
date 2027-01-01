@@ -148,6 +148,20 @@ def test_a_sysop_who_lost_their_email_gets_a_new_sign_in(hub):
     assert linked.detail == "signs in as alice@new.example; replaced the previous sign-in"
 
 
+def test_a_replaced_sign_in_ends_the_sessions_of_the_old_one(hub):
+    """#411: a session of the identity just replaced kept renewing for up to
+    session_max_days; the new sign-in's own session stands."""
+    from backend.core.security import COOKIE_NAME, create_session_token
+    client, db, provider = hub
+    old_session = create_session_token(user(db, "alice"))
+    token = issue(client, db, "alice")
+    provider.identity = Identity("user_alice_new", "alice@new.example", email_verified=True)
+    assert sign_in(client, token) == "/dashboard"
+    assert client.get(f"{AUTH}/me").json()["username"] == "alice"
+    client.cookies.set(COOKIE_NAME, old_session, domain="testserver.local")
+    assert client.get(f"{AUTH}/me").status_code == 401
+
+
 def test_a_link_works_once(hub):
     client, db, provider = hub
     token = issue(client, db, "alice")

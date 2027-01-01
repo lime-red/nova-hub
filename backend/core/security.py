@@ -5,12 +5,14 @@ Provides authentication and authorization for both Service API (OAuth2)
 and Management API (session-based JWT).
 """
 
+import hashlib
+import secrets
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
@@ -119,19 +121,23 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return encoded_jwt
 
 
-def verify_token(token: str) -> Optional[dict]:
+def verify_token(token: str, *, allow_expired: bool = False) -> Optional[dict]:
     """
     Verify and decode a JWT token
 
     Args:
         token: JWT token string
+        allow_expired: accept a token past its exp (its signature is still
+            checked). Only for logout, to revoke a session whose cookie ran
+            out in transit while a renewal of it was on its way (#412 F5).
 
     Returns:
         Decoded token payload or None if invalid
     """
     settings = get_jwt_settings()
     try:
-        payload = jwt.decode(token, settings["secret_key"], algorithms=[settings["algorithm"]])
+        payload = jwt.decode(token, settings["secret_key"], algorithms=[settings["algorithm"]],
+                             options={"verify_exp": not allow_expired})
         return payload
     except JWTError:
         return None
@@ -254,7 +260,8 @@ def verify_client_credentials(client_id: str, client_secret: str, db: Session):
 COOKIE_NAME = "nova_hub_session"
 
 
-async def get_current_user(request: Request, db: Session = Depends(get_db)):
+async def get_current_user(request: Request, response: Response,
+                           db: Session = Depends(get_db)):
     """
     Get the current authenticated user from session cookie
 
@@ -306,6 +313,11 @@ async def get_current_user(request: Request, db: Session = Depends(get_db)):
             detail="User is inactive"
         )
 
+    why = session_refusal(db, payload, token, user)
+    if why is not None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=why)
+
+    renew_session(response, payload, token, user)
     return user
 
 
@@ -336,28 +348,15 @@ async def get_current_user_optional(request: Request, db: Session = Depends(get_
     user = db.query(SysopUser).filter(SysopUser.username == username).first()
     if user is None or not user.is_active:
         return None
+    if session_refusal(db, payload, token, user) is not None:
+        return None
 
     return user
 
 
-def create_session_response(response, username: str):
-    """
-    Add session cookie to response
-
-    Args:
-        response: FastAPI response object
-        username: Username to store in session
-    """
-    config = get_config()
-    token = create_access_token(data={"sub": username, "type": "management"})
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=config.security.cookie_secure,
-        samesite="lax",
-        max_age=config.security.jwt_expiry_hours * 3600
-    )
+def create_session_response(response, user):
+    """Sign `user` (a SysopUser) in: set a new session cookie on `response`."""
+    set_session_cookie(response, create_session_token(user))
     return response
 
 
@@ -382,17 +381,137 @@ def create_service_token(client_id: str) -> str:
                                      "iat": time.time()})
 
 
-def create_session_token(username: str) -> str:
-    """
-    Create a session token for management UI authentication.
+# A session is renewed while it is used (#411), at most this often: each
+# renewal is a new cookie, and the console polls every few seconds.
+SESSION_RENEW_AFTER = timedelta(minutes=15)
 
-    Args:
-        username: Username to encode in the token
 
-    Returns:
-        JWT token string with type="management"
+def _now() -> int:
+    """Seconds since the epoch: the session clock, which tests move."""
+    return int(time.time())
+
+
+def _session_times(payload: dict) -> tuple:
+    """(issued, signed in) of a session token. One from before #411 has no
+    iat or auth_time: it was issued jwt_expiry_hours before it expires, and
+    its sign-in is taken as then. Raises on claims that aren't numbers."""
+    security = get_config().security
+    iat = int(payload.get("iat") or int(payload["exp"]) - security.jwt_expiry_hours * 3600)
+    return iat, int(payload.get("auth_time") or iat)
+
+
+def session_id(payload: dict, token: str) -> str:
+    """The id a session keeps across renewals: its sid, or for a token from
+    before #411, one derived from the token itself (and then carried on)."""
+    return str(payload.get("sid") or hashlib.sha256(token.encode()).hexdigest()[:32])
+
+
+def create_session_token(user, auth_time: Optional[int] = None,
+                         sid: Optional[str] = None) -> str:
+    """A console session token (type "management") for `user` (a SysopUser).
+
+    It carries when it was issued (iat), when its user signed in (auth_time)
+    and the session's id (sid), the last two kept across renewals, and the
+    account's session generation (gen). It expires jwt_expiry_hours from now,
+    but never later than session_max_days after the sign-in (#411).
     """
-    return create_access_token(data={"sub": username, "type": "management"})
+    security = get_config().security
+    now = _now()
+    auth_time = now if auth_time is None else int(auth_time)
+    exp = min(now + security.jwt_expiry_hours * 3600,
+              auth_time + security.session_max_days * 86400)
+    claims = {"sub": user.username, "type": "management", "iat": now,
+              "auth_time": auth_time, "exp": exp, "sid": sid or secrets.token_hex(16)}
+    if user.session_generation is not None:
+        claims["gen"] = user.session_generation
+    settings = get_jwt_settings()
+    return jwt.encode(claims, settings["secret_key"], algorithm=settings["algorithm"])
+
+
+def session_refusal(db, payload: dict, token: str, user) -> Optional[str]:
+    """Why this session no longer stands for `user`, or None if it does.
+
+    - past session_max_days since the sign-in, whatever its exp says (a cap
+      lowered since, or a token from before the cap: #411 F3);
+    - issued before the account's sessions were ended: a new password, a
+      provider identity replaced or removed, a rename, a disable (F2);
+    - logged out, though a renewal still in flight set it again (F1).
+    """
+    from backend.models.database import RevokedSession
+    security = get_config().security
+    try:
+        _, auth_time = _session_times(payload)
+    except (KeyError, TypeError, ValueError):
+        return "Invalid session"
+    if _now() >= auth_time + security.session_max_days * 86400:
+        return "Session ended: sign in again"
+    if payload.get("gen") != user.session_generation:
+        return "Session ended: sign in again"
+    if db.get(RevokedSession, session_id(payload, token)) is not None:
+        return "Session ended: sign in again"
+    return None
+
+
+def end_sessions(user) -> None:
+    """End every session `user` has: the next request of each is refused."""
+    user.session_generation = secrets.token_hex(16)
+
+
+def revoke_session(db, payload: dict, token: str) -> None:
+    """Refuse this session from now on, until it would have run out anyway.
+    Drops the records of sessions that have run out. The caller commits."""
+    from backend.models.database import RevokedSession
+    security = get_config().security
+    try:
+        _, auth_time = _session_times(payload)
+        until = datetime.fromtimestamp(auth_time + security.session_max_days * 86400,
+                                       tz=timezone.utc).replace(tzinfo=None)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        until = utcnow() + timedelta(days=security.session_max_days)
+    db.query(RevokedSession).filter(RevokedSession.expires_at < utcnow()).delete()
+    sid = session_id(payload, token)
+    if db.get(RevokedSession, sid) is None:
+        db.add(RevokedSession(sid=sid, expires_at=until))
+
+
+def set_session_cookie(response, token: str) -> None:
+    """Set the session cookie to `token`, to last as long as the token does."""
+    security = get_config().security
+    try:
+        exp = int(jwt.get_unverified_claims(token)["exp"])
+        max_age = max(0, exp - _now())
+    except (JWTError, KeyError, TypeError, ValueError):
+        max_age = security.jwt_expiry_hours * 3600
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=security.cookie_secure,
+        samesite="lax",
+        max_age=max_age,
+    )
+
+
+def renew_session(response, payload: dict, token: str, user) -> None:
+    """Give a session that was just used, and still stands (session_refusal),
+    a fresh cookie, if it is due one.
+
+    Due: issued more than SESSION_RENEW_AFTER ago, and a new token would
+    outlast it (it can't once session_max_days after the sign-in is near).
+    The new token keeps the session's sign-in time and id. Never fails the
+    request.
+    """
+    try:
+        iat, auth_time = _session_times(payload)
+        if _now() - iat < SESSION_RENEW_AFTER.total_seconds():
+            return
+        new = create_session_token(user, auth_time=auth_time, sid=session_id(payload, token))
+        if int(jwt.get_unverified_claims(new)["exp"]) <= int(payload["exp"]):
+            return          # at its cap: it runs out when it was going to
+        set_session_cookie(response, new)
+    except Exception as e:            # a renewal is a courtesy, never a fault
+        from loguru import logger
+        logger.warning(f"Could not renew the session of {user.username}: {e}")
 
 
 async def require_admin(current_user=Depends(get_current_user)):

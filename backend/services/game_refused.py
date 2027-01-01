@@ -54,10 +54,13 @@ def _storable(text: str) -> str:
 def refusals(output: Optional[str]) -> Dict[int, List[str]]:
     """node -> what IB said of each packet from it that it refused: the part
     of the sentence between the node and "so it was refused". IB wraps its
-    lines, so the output is read as one line; each sentence appears on the
-    console and again on the closing error line, so each is kept once."""
+    lines, so each line break and the indent around it become one space; the
+    spaces inside a quoted name are kept as they are (#408 F7). Each sentence
+    appears on the console and again on the closing error line, so each is
+    kept once."""
     out: Dict[int, List[str]] = {}
-    for node, said in REFUSAL.findall(_even(output or "")):
+    flat = re.sub(r"[ \t]*\r?\n[ \t]*", " ", output or "")
+    for node, said in REFUSAL.findall(flat):
         reasons = out.setdefault(int(node), [])
         if said not in reasons:
             reasons.append(said)
@@ -131,7 +134,7 @@ def find(output: Optional[str], handed: Sequence[Tuple[object, bytes]],
         for text in said.get(node, []):
             m = NAMED.search(text)
             if m is not None:
-                if board is not None and m.group(1) == board:
+                if board is not None and m.group(1) == board and m.group(1) != m.group(2):
                     reason = text
                     break
             elif complete and per_node[node] == 1:

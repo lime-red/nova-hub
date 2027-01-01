@@ -239,3 +239,14 @@ def test_a_file_left_from_an_earlier_run_keeps_a_nameless_refusal_off_the_new_on
     s = hub["Session"]()
     assert s.query(Packet).filter(Packet.filename == name.upper()).one().game_ignored_run_id is None
     s.close()
+
+
+def test_a_name_refused_for_its_spaces_is_told_from_the_one_accepted():
+    """F7: IB refused "Board  A" (two spaces); "Board A" matched the roster."""
+    said = ('A packet from node 2 named its board "Board  A", but the roster calls\n'
+            '  node 2 "Board A", so it was refused. The two must match exactly.\n')
+    roster = ROSTER.replace("eqx-hl", "Board A")
+    handed = [(row("L902-2-A-1.BRP"), body(2, "Board  A")),
+              (row("L902-2-B-1.BRP"), body(2, "Board A"))]
+    refused = game_refused.find(said, handed, roster)
+    assert [r.packet.filename for r in refused] == ["L902-2-A-1.BRP"]

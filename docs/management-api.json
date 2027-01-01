@@ -8601,7 +8601,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Clear session cookie\n\n**Returns:** Success message\n\n**Example:**\n```bash\ncurl -X POST \"https://hub.example.com/management/api/v1/auth/logout\" \\\n  -b cookies.txt\n```",
+        "description": "End this session and clear its cookie.\n\nThe session is recorded as ended, so a renewal another tab was already\nbeing sent can't bring it back (#411).\n\n**Returns:** Success message\n\n**Example:**\n```bash\ncurl -X POST \"https://hub.example.com/management/api/v1/auth/logout\" \\\n  -b cookies.txt\n```",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "200": {
@@ -12382,7 +12382,7 @@
     },
     "/api/v1/users/{user_id}/unlink": {
       "post": {
-        "description": "Disconnect this account's provider sign-in (admin only).\n\nIt can no longer sign in through the provider until a re-link link is used.\nSessions already open last until they expire. Refused for an account that\nwould then have no way in at all, unless it is not your own.",
+        "description": "Disconnect this account's provider sign-in (admin only).\n\nIt can no longer sign in through the provider until a re-link link is used.\nIts open sessions end (#411). Refused for an account that\nwould then have no way in at all, unless it is not your own.",
         "operationId": "unlink_identity_api_v1_users__user_id__unlink_post",
         "parameters": [
           {

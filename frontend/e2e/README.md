@@ -50,3 +50,7 @@ shared.
   held back, then runs the page clock past two poll intervals, and checks
   that no further `/dashboard` request goes out (#398). It changes nothing on
   the hub; run it against the branch's `pnpm exec vite`.
+- `logout-unrecorded.spec.ts` answers the logout itself, as a hub that could
+  not record it (503) and as one that could, and checks the login page warns
+  only in the first case (#412). The real session is never ended. Run it
+  against the branch's `pnpm exec vite`.

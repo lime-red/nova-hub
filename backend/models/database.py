@@ -53,6 +53,11 @@ class SysopUser(Base):
     is_superuser = Column(Boolean, default=False)
     created_at = Column(DateTime, default=utcnow)
     last_login = Column(DateTime, nullable=True)
+    # Every console session carries this; changing it ends them all: a new
+    # password, a provider identity replaced or removed, a rename, a disable
+    # (#411). None on accounts from before it, matching their old tokens.
+    session_generation = Column(String(64), nullable=True,
+                                default=lambda: secrets.token_hex(16))
 
     owned_clients = relationship("Client", secondary="client_owners", back_populates="owners",
                                  order_by="Client.bbs_name")
@@ -956,3 +961,15 @@ def create_default_admin(db: Session, username: str = "admin", password: str = "
         db.commit()
         return admin
     return existing
+
+
+
+class RevokedSession(Base):
+    """A console session that was logged out (#411). Its id (the token's sid)
+    is refused until the session would have run out anyway, so a renewal
+    still in flight when the user logged out can't bring it back."""
+
+    __tablename__ = "revoked_sessions"
+
+    sid = Column(String(64), primary_key=True)
+    expires_at = Column(DateTime, nullable=False, index=True)

@@ -108,7 +108,8 @@ bbs_index = "01"  # Your hub's node number, in decimal ("10" is node 10)
 
 [security]
 jwt_secret = "change-me-in-production"  # Generate a secure random key
-jwt_expiry_hours = 24
+jwt_expiry_hours = 24  # a console session ends after this long unused
+session_max_days = 14  # and this long after signing in, however it is used
 ```
 
 #### Checking a config against the template

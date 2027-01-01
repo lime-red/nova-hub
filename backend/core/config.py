@@ -79,7 +79,10 @@ class DatabaseConfig(BaseModel):
 class SecurityConfig(BaseModel):
     """Security configuration"""
     jwt_secret: str = "change-me-in-production"
+    # A console session lasts this long without use, and is renewed while in
+    # use, up to session_max_days after the login (#411).
     jwt_expiry_hours: int = 24
+    session_max_days: int = 14
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
     min_password_length: int = 12
     cookie_secure: bool = True

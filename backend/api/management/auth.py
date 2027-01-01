@@ -12,7 +12,8 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.api.management.claim import public_url
@@ -26,6 +27,10 @@ from backend.core.security import (
     create_access_token,
     create_session_response,
     create_session_token,
+    end_sessions,
+    revoke_session,
+    set_session_cookie,
+    verify_token,
     get_current_user,
     get_password_hash,
     validate_password,
@@ -100,17 +105,7 @@ async def login(
     user.last_login = utcnow()
     db.commit()
 
-    config = get_config()
-    # Create session token and set cookie
-    token = create_session_token(user.username)
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=config.security.cookie_secure,
-        samesite="lax",
-        max_age=config.security.jwt_expiry_hours * 3600,
-    )
+    set_session_cookie(response, create_session_token(user))
 
     logger.info(f"User {user.username} logged in")
 
@@ -118,9 +113,12 @@ async def login(
 
 
 @router.post("/logout", response_model=MessageResponse, summary="Logout")
-async def logout(response: Response):
+async def logout(http_request: Request, response: Response, db: Session = Depends(get_db)):
     """
-    Clear session cookie
+    End this session and clear its cookie.
+
+    The session is recorded as ended, so a renewal another tab was already
+    being sent can't bring it back (#411).
 
     **Returns:** Success message
 
@@ -130,6 +128,23 @@ async def logout(response: Response):
       -b cookies.txt
     ```
     """
+    token = http_request.cookies.get(COOKIE_NAME)
+    # An expired cookie is still revoked: a renewal of it may be on its way.
+    payload = verify_token(token, allow_expired=True) if token else None
+    try:
+        if payload is not None and payload.get("type") == "management":
+            revoke_session(db, payload, token)
+            db.commit()
+    except SQLAlchemyError:
+        # The cookie is cleared all the same; say that the session may live
+        # on elsewhere (another tab, a renewal in flight) until it expires.
+        db.rollback()
+        logger.exception("Could not record the end of a session at logout")
+        failed = JSONResponse(status_code=503, content={
+            "detail": "Signed out here, but the hub could not record it: the session "
+                      "may still work elsewhere until it expires."})
+        failed.delete_cookie(key=COOKIE_NAME)
+        return failed
     response.delete_cookie(key=COOKIE_NAME)
     return {"message": "Logged out successfully"}
 
@@ -155,6 +170,7 @@ async def get_me(current_user: SysopUser = Depends(get_current_user)):
 @router.post("/change-password", response_model=MessageResponse, summary="Change Password")
 async def change_password(
     request: ChangePasswordRequest,
+    response: Response,
     current_user: SysopUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -204,7 +220,10 @@ async def change_password(
 
     # Update password
     current_user.hashed_password = get_password_hash(request.new_password)
+    # Every other session of this account ends; this one starts afresh (#411).
+    end_sessions(current_user)
     db.commit()
+    set_session_cookie(response, create_session_token(current_user))
 
     logger.info(f"User {current_user.username} changed password")
 
@@ -364,4 +383,4 @@ async def sso_callback(
     logger.info(f"User {user.username} signed in through {provider.name}")
     response = RedirectResponse(_safe_next(claims.get("next")), status_code=302)
     response.delete_cookie(SSO_COOKIE, path=SSO_COOKIE_PATH)
-    return create_session_response(response, user.username)
+    return create_session_response(response, user)

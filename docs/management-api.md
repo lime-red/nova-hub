@@ -685,7 +685,10 @@ Validation Error
 
 **Logout**
 
-Clear session cookie
+End this session and clear its cookie.
+
+The session is recorded as ended, so a renewal another tab was already
+being sent can't bring it back (#411).
 
 **Returns:** Success message
 
@@ -3860,7 +3863,7 @@ Validation Error
 Disconnect this account's provider sign-in (admin only).
 
 It can no longer sign in through the provider until a re-link link is used.
-Sessions already open last until they expire. Refused for an account that
+Its open sessions end (#411). Refused for an account that
 would then have no way in at all, unless it is not your own.
 
 #### Parameters

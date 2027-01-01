@@ -347,7 +347,7 @@ class TestDeliveryOwnersAreFilledIn:
     the last upload from the board before it was the holder's own. A row with
     a holder but no such evidence is quarantined (#409, #416 F1)."""
 
-    BEFORE = "e8b3f6a1d205"
+    BEFORE = "b5e2d8c41f73"
 
     def test_waiting_rows_get_their_boards_holder_only_on_evidence(self, tmp_path, monkeypatch):
         import sqlite3

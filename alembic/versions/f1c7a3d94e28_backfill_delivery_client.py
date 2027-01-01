@@ -13,7 +13,7 @@ go. Rows with no holder are left as they are; no one can collect those
 either. Downloaded rows are history and are left alone (#416 F1).
 
 Revision ID: f1c7a3d94e28
-Revises: e8b3f6a1d205
+Revises: b5e2d8c41f73
 Create Date: 2027-01-01 05:00:00.000000
 
 """
@@ -25,7 +25,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "f1c7a3d94e28"
-down_revision = "e8b3f6a1d205"
+down_revision = "b5e2d8c41f73"
 branch_labels = None
 depends_on = None
 

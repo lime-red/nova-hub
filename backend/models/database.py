@@ -491,6 +491,10 @@ class Packet(Base):
     game_ignored_records = Column(Text, nullable=True)
     # IB: why its game refused the packet, in its words (game_refused, #407).
     game_ignored_reason = Column(Text, nullable=True)
+    # An admin dismissed the mark above from Member Status (#417): when, and
+    # who. The mark and the packet stay; only the display lets it go.
+    game_ignore_dismissed_at = Column(DateTime, nullable=True)
+    game_ignore_dismissed_by = Column(String(50), nullable=True)
 
     # Relationships
     league = relationship("League", back_populates="packets")

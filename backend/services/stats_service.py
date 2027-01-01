@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.core.clock import utcnow
 from backend.core.config import get_config
 from backend.services.providers.base import hub_hex
+from backend.services.games import nodelist_game
 from backend.models.database import Client, League, LeagueMembership, Packet, ProcessingRun, SequenceAlert
 
 
@@ -103,7 +104,11 @@ class StatsService:
                         client = clients.get(cid)
                         break
 
-            activity_type = "upload" if packet.source_bbs_index.upper() != hub else "download"
+            # A nodelist the hub published (from "00", the system) went down to
+            # its member like the hub's own packets; members can't upload one (#394).
+            source = packet.source_bbs_index.upper()
+            from_system = source == "00" and nodelist_game(packet.filename) is not None
+            activity_type = "download" if source == hub or from_system else "upload"
             client_name = client.bbs_name if client else f"BBS {packet.source_bbs_index}"
             league_name = f"{packet.league.game_type} League {packet.league.league_id}"
             route = f"{packet.source_bbs_index} → {packet.dest_bbs_index}"

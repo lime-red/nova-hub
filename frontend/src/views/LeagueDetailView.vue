@@ -893,6 +893,7 @@ async function handleDelete() {
           <div class="card-body" style="padding: 0;">
             <LeagueStatusTable
               by="league"
+              @changed="loadMemberStatus"
               :rows="memberStatus?.rows ?? []"
               :tracking-since="memberStatus?.tracking_since ?? null"
               :loading="memberStatus === null"
@@ -909,6 +910,7 @@ async function handleDelete() {
           :league-id="leagueId"
           :full-id="`${leaguesStore.currentLeague.league_id}I`"
           @ordered="historyKey++; loadMemberStatus()"
+          @discarded="loadMemberStatus"
         />
 
         <ResetHistory

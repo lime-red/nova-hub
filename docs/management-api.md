@@ -43,6 +43,7 @@ Uses session-based JWT stored in httpOnly cookies.
 - [Management API - Images](#management-api---images)
 - [Management API - Leagues](#management-api---leagues)
 - [Management API - Movements](#management-api---movements)
+- [Management API - Packet Cleanup](#management-api---packet-cleanup)
 - [Management API - Processing](#management-api---processing)
 - [Management API - System](#management-api---system)
 - [Management API - Traffic](#management-api---traffic)
@@ -3269,6 +3270,84 @@ question an admin would otherwise have to work out by reading the table.
 **league_id**
   - Type: `string`
   - Location: query
+
+#### Responses
+
+#### 200
+
+Successful Response
+
+
+**Content-Type:** `application/json`
+
+#### 422
+
+Validation Error
+
+
+**Content-Type:** `application/json`
+
+---
+
+## Management API - Packet Cleanup
+
+### POST `/management/api/v1/leagues/{league_id}/ignored/dismiss`
+
+**Dismiss Packets the Hub's Game Threw Away**
+
+Stop showing these packets on Member Status: ones the hub's game ignored
+as duplicates (BRE, FE) or refused (IB). The packet rows keep the mark and
+who dismissed it; nothing is deleted. Ids that aren't this league's marked
+packets, or are dismissed already, are left out of the count.
+
+#### Parameters
+
+**league_id**
+  - Type: `integer`
+  - Location: path *(required)*
+
+### Request Body
+
+**Content-Type:** `application/json`
+
+#### Responses
+
+#### 200
+
+Successful Response
+
+
+**Content-Type:** `application/json`
+
+#### 422
+
+Validation Error
+
+
+**Content-Type:** `application/json`
+
+---
+
+### DELETE `/management/api/v1/leagues/{league_id}/ib-game/held/{name}`
+
+**Discard a Packet the Hub's Game Is Holding**
+
+Immortal Barons only: take a packet out of the hub game's `held/` folder
+(it will never be usable, as one caught in a protocol bump), which the
+game would otherwise drop after HeldPacketDays. It is moved to
+`packets/discarded/<league>/`, kept for `packet_retention_days`, and the
+audit log records it. 409 while a processing run or a league order is
+using the game: try again when it ends.
+
+#### Parameters
+
+**league_id**
+  - Type: `integer`
+  - Location: path *(required)*
+
+**name**
+  - Type: `string`
+  - Location: path *(required)*
 
 #### Responses
 

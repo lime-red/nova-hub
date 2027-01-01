@@ -69,7 +69,7 @@ from sqlalchemy import func, text
 
 from backend.core.clock import utcnow
 from backend.logging_config import get_logger
-from backend.services import refused_uploads
+from backend.services import discarded_packets, refused_uploads
 from backend.services.league_utils import deliverable
 from backend.models.database import (
     AttackSighting,
@@ -224,9 +224,13 @@ class RetentionService:
         runs = self._aged_runs(run_cutoff).count() if run_cutoff else 0
         refused_files, refused_bytes = refused_uploads.preview_refused(
             self.data_dir, self.packet_cutoff())
+        discarded_files, discarded_bytes = discarded_packets.preview_discarded(
+            self.data_dir, self.packet_cutoff())
         return {
             "refused_files": refused_files,
             "refused_bytes": refused_bytes,
+            "discarded_files": discarded_files,
+            "discarded_bytes": discarded_bytes,
             "enabled": True,
             "retention_days": self.retention_days,
             "cutoff": cutoff,
@@ -268,6 +272,12 @@ class RetentionService:
         if refused_files:
             logger.info(f"retention: deleted {refused_files} kept copy(ies) of refused "
                         f"uploads, {refused_bytes} bytes, older than {self.packet_days} day(s)")
+        # Held IB packets an admin discarded (#417) age with the packets too.
+        discarded_files, discarded_bytes = discarded_packets.purge_discarded(
+            self.data_dir, self.packet_cutoff())
+        if discarded_files:
+            logger.info(f"retention: deleted {discarded_files} discarded held packet(s), "
+                        f"{discarded_bytes} bytes, older than {self.packet_days} day(s)")
         file_rows = self.purge_file_rows(cutoff)
         runs = self.roll_up_runs()
 
@@ -300,6 +310,8 @@ class RetentionService:
             "packet_rows": packet_rows,
             "refused_files": refused_files,
             "refused_bytes": refused_bytes,
+            "discarded_files": discarded_files,
+            "discarded_bytes": discarded_bytes,
             "file_rows": file_rows,
             "run_days": self.run_days,
             "runs_rolled_up": runs,

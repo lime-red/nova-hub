@@ -46,7 +46,16 @@ infisical-run --path /ci -- pnpm test:ui
 The tests run against whatever the dev hub is serving, so testing a branch
 means putting it on dev first. Agree that with lime: the dev checkout is
 shared.
+- `dashboard-poll-leak.spec.ts` leaves the dashboard while its first load is
+  held back, then runs the page clock past two poll intervals, and checks
+  that no further `/dashboard` request goes out (#398). It changes nothing on
+  the hub; run it against the branch's `pnpm exec vite`.
 - `logout-unrecorded.spec.ts` answers the logout itself, as a hub that could
   not record it (503) and as one that could, and checks the login page warns
   only in the first case (#412). The real session is never ended. Run it
   against the branch's `pnpm exec vite`.
+- `dismiss-and-discard.spec.ts` adds a synthetic ignored packet to a league's
+  Member Status and a synthetic held packet to an IB league's hub panel, then
+  presses Dismiss and Discard (cancelling the confirm once) and checks what is
+  sent and that the page reloads (#417). It answers those requests itself, so
+  nothing on the hub changes. Run it against the branch's `pnpm exec vite`.

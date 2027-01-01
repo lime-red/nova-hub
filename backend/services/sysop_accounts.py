@@ -24,6 +24,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.core.clock import utcnow
+from backend.core.security import end_sessions
 from backend.models.database import RelinkLink, SysopUser
 from backend.services import audit, relink_links
 from backend.services.identity_provider import Identity
@@ -122,6 +123,8 @@ def link(db: Session, identity: Identity, relink: RelinkLink, ip: str,
         raise SignInRefused("relink_used", "This link has already been used or has expired.")
 
     replaced = user.idp_subject is not None and user.idp_subject != identity.subject
+    if replaced:
+        end_sessions(user)      # the old identity's sessions end with it (#411)
     user.idp_subject = identity.subject
     other = _by_email(db, identity.email)
     if other is None or other.id == user.id:

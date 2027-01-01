@@ -26,7 +26,10 @@ from backend.core.security import (
     create_access_token,
     create_session_response,
     create_session_token,
+    end_sessions,
+    revoke_session,
     set_session_cookie,
+    verify_token,
     get_current_user,
     get_password_hash,
     validate_password,
@@ -101,7 +104,7 @@ async def login(
     user.last_login = utcnow()
     db.commit()
 
-    set_session_cookie(response, create_session_token(user.username))
+    set_session_cookie(response, create_session_token(user))
 
     logger.info(f"User {user.username} logged in")
 
@@ -109,9 +112,12 @@ async def login(
 
 
 @router.post("/logout", response_model=MessageResponse, summary="Logout")
-async def logout(response: Response):
+async def logout(http_request: Request, response: Response, db: Session = Depends(get_db)):
     """
-    Clear session cookie
+    End this session and clear its cookie.
+
+    The session is recorded as ended, so a renewal another tab was already
+    being sent can't bring it back (#411).
 
     **Returns:** Success message
 
@@ -121,6 +127,11 @@ async def logout(response: Response):
       -b cookies.txt
     ```
     """
+    token = http_request.cookies.get(COOKIE_NAME)
+    payload = verify_token(token) if token else None
+    if payload is not None and payload.get("type") == "management":
+        revoke_session(db, payload, token)
+        db.commit()
     response.delete_cookie(key=COOKIE_NAME)
     return {"message": "Logged out successfully"}
 
@@ -146,6 +157,7 @@ async def get_me(current_user: SysopUser = Depends(get_current_user)):
 @router.post("/change-password", response_model=MessageResponse, summary="Change Password")
 async def change_password(
     request: ChangePasswordRequest,
+    response: Response,
     current_user: SysopUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -195,7 +207,10 @@ async def change_password(
 
     # Update password
     current_user.hashed_password = get_password_hash(request.new_password)
+    # Every other session of this account ends; this one starts afresh (#411).
+    end_sessions(current_user)
     db.commit()
+    set_session_cookie(response, create_session_token(current_user))
 
     logger.info(f"User {current_user.username} changed password")
 
@@ -355,4 +370,4 @@ async def sso_callback(
     logger.info(f"User {user.username} signed in through {provider.name}")
     response = RedirectResponse(_safe_next(claims.get("next")), status_code=302)
     response.delete_cookie(SSO_COOKIE, path=SSO_COOKIE_PATH)
-    return create_session_response(response, user.username)
+    return create_session_response(response, user)

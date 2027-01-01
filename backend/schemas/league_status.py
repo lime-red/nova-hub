@@ -118,8 +118,7 @@ class LeagueStatusRow(BaseModel):
     state_detail: Optional[str] = None
 
     @classmethod
-    def of(cls, s: "game_status.LeagueStatus", restricted: bool = False,
-           is_admin: bool = False) -> "LeagueStatusRow":
+    def of(cls, s: "game_status.LeagueStatus", restricted: bool = False) -> "LeagueStatusRow":
         g = s.game
         if restricted and g is not None and g.ignored:
             # Which packets the hub's game ignored, and what they held, are
@@ -127,13 +126,9 @@ class LeagueStatusRow(BaseModel):
             # A view that held nothing but the ignores is no view at all.
             g = replace(g, ignored=[]) if g.as_of is not None else None
             s = replace(s, game=g)
-        elif not is_admin and g is not None and g.ignored:
-            # The twin is usually another board's packet, outside an owner's
-            # packet scope: an owner sees their own packet and what it held.
-            g = replace(g, ignored=[replace(i, duplicate_of=None) for i in g.ignored])
-            s = replace(s, game=g)
-            if s.state == "packet_ignored":
-                s = replace(s, state_detail=game_status.ignored_detail(g))
+        # An owner's own row names the twin even when it is another board's
+        # packet: BRE and FE filenames say only how many packets a route has
+        # carried and through whom, which is not private (lime, on #404 F14).
         row = cls(
             league_id=s.league.id,
             full_id=f"{s.league.league_id}{s.league.game_type}",

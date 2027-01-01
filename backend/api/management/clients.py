@@ -277,8 +277,7 @@ def get_client_league_status(
         db, client, game_status.hub_index_from(config),
         Path(config.get("server", {}).get("data_dir", "./data")), config)
     return LeagueStatusResponse(tracking_since=utc(game_status.tracking_since(db)),
-                                rows=[LeagueStatusRow.of(s, is_admin=scope.is_admin)
-                                      for s in found])
+                                rows=[LeagueStatusRow.of(s) for s in found])
 
 
 @router.post("", response_model=ClientCreatedResponse, summary="Create Client")

@@ -525,8 +525,9 @@ def test_an_ignored_kill_notice_does_not_close_the_gooie(db, league):
 
 # ── review round 3 ────────────────────────────────────────────────────────
 
-def test_an_owner_sees_their_packet_but_not_the_other_boards_twin(world):
-    """F14: the twin is Bravo's packet, outside Alice's packet scope."""
+def test_an_owner_sees_their_packet_and_its_twin(world):
+    """F14, as lime ruled: the twin is another board's packet, but BRE and FE
+    filenames aren't private, and the twin says which board collided."""
     w = world
     from tests.test_league_status import _poll
     _poll(w, w.bre.id)
@@ -535,17 +536,10 @@ def test_an_owner_sees_their_packet_but_not_the_other_boards_twin(world):
     w.act_as("alice")
     for url in (f"/management/api/v1/leagues/{w.bre.id}/member-status",
                 f"/management/api/v1/clients/{w.alpha.id}/league-status"):
-        body = w.http.get(url).text
-        assert "555B0301.001" not in body, url
-        alpha = next(r for r in json.loads(body)["rows"]
+        alpha = next(r for r in w.http.get(url).json()["rows"]
                      if r["bbs_name"] == "Alpha" and r["full_id"] == "555B")
-        assert alpha["game"]["ignored"][0]["filename"] == "555B0201.001"
-        assert alpha["game"]["ignored"][0]["duplicate_of"] is None
-        assert alpha["game"]["ignored"][0]["records"][1]["type"] == "Routing List"
-        assert "a file it had already read" in alpha["state_detail"]
-    w.act_as("admin")
-    body = w.http.get(f"/management/api/v1/leagues/{w.bre.id}/member-status").text
-    assert "555B0301.001" in body
+        assert alpha["game"]["ignored"][0]["duplicate_of"] == "555B0301.001", url
+        assert "duplicate of 555B0301.001" in alpha["state_detail"]
 
 
 @pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])

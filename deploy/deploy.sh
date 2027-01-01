@@ -175,7 +175,10 @@ with dst:
 db_integrity() {
   "$PY" -c "
 import sqlite3, sys
-print(sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True).execute('pragma integrity_check').fetchone()[0])
+from pathlib import Path
+# as_uri() escapes the path: a literal '#' or '?' in it would end a URI's path (#414).
+uri = Path(sys.argv[1]).absolute().as_uri() + '?mode=ro'
+print(sqlite3.connect(uri, uri=True).execute('pragma integrity_check').fetchone()[0])
 " "$1"
 }
 
@@ -234,6 +237,15 @@ if [ -n "${NOVA_HUB_DB_URL:-}" ]; then
   echo "database config.toml names ($DB). Unset it and run again. Nothing has changed."
   exit 1
 fi
+# The hub and alembic put the path into a SQLAlchemy URL, where '?' starts the
+# query: they would migrate the path cut there, while the backup and the
+# integrity check read it whole (#419 F1).
+case "$DB" in
+  *\?*)
+    echo "STOP: the database path in config.toml has a '?' in it, which the hub and"
+    echo "alembic read as the start of a URL query. Rename it. Nothing has changed."
+    exit 1 ;;
+esac
 # Before anything moves: a missing tool found halfway through would leave the
 # hub half deployed.
 [ -n "$UV" ] || { echo "STOP: no uv on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
@@ -600,7 +612,11 @@ echo ""
 echo " and hard-reload the browser (Ctrl-Shift-R): index.html is not"
 echo " content-hashed, so a cached copy keeps asking for the old bundle."
 echo ""
-echo " To go back:  ~/deploy.sh <previous tag>, then"
-echo " restore $DATA/nova-hub.db.bak-deploy-$STAMP if a migration is at"
-echo " fault. The commit it replaced is in $ROLLBACK_FILE."
+echo " To go back with no schema change: ~/deploy.sh <previous tag>."
+echo " The commit it replaced is in $ROLLBACK_FILE."
+echo " If this deploy migrated and that is what went wrong, the previous tag"
+echo " can't read the new schema: stop the hub first, and keep the database"
+echo " with its -wal and -shm files. Check the backup from before migrating,"
+echo " restore $DATA/nova-hub.db.bak-deploy-$STAMP once it checks ok,"
+echo " bring across anything written since, then deploy the previous tag (#415)."
 echo "======================================================================"

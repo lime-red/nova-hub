@@ -229,7 +229,8 @@ DB=$(database_path)
 # this script backs up and checks config.toml's database: one left set from a
 # rehearsal would have it back up one database and migrate another (#392).
 if [ -n "${NOVA_HUB_DB_URL:-}" ]; then
-  echo "STOP: NOVA_HUB_DB_URL is set ($NOVA_HUB_DB_URL). A deploy migrates the"
+  # Not its value: a URL can carry a password, and this output is journalled.
+  echo "STOP: NOVA_HUB_DB_URL is set. A deploy migrates the"
   echo "database config.toml names ($DB). Unset it and run again. Nothing has changed."
   exit 1
 fi
@@ -528,19 +529,21 @@ echo "now at:"
 .venv/bin/alembic current 2>&1 | tail -1
 # A check that can't run, or that finds a fault, stops the deploy before
 # anything validates or reports it done (#396).
-INTEGRITY=$(db_integrity "$DB") || {
-  echo "STOP: the database integrity check could not run on $DB."
-  echo "The migrations have been applied. To go back: ~/deploy.sh <previous tag>,"
-  echo "then restore $DATA/nova-hub.db.bak-deploy-$STAMP."
+# Not "deploy the previous tag": that would migrate and check the damaged
+# database again. Keep what is there, and restore only a backup that checks.
+integrity_stop() {
+  echo "STOP: $1"
+  echo "The migrations have run. Stop the hub, and keep the database as it is,"
+  echo "with its -wal and -shm files, before anything else."
+  echo "Check the backup from before migrating before you restore it:"
+  echo "  $DATA/nova-hub.db.bak-deploy-$STAMP"
+  echo "To roll back: restore that backup once it checks ok, bring across anything"
+  echo "written since, then deploy the previous version."
   exit 1
 }
+INTEGRITY=$(db_integrity "$DB") || integrity_stop "the database integrity check could not run on $DB."
 echo "integrity: $INTEGRITY"
-if [ "$INTEGRITY" != ok ]; then
-  echo "STOP: the database integrity check reported a fault (above)."
-  echo "The migrations have been applied. To go back: ~/deploy.sh <previous tag>,"
-  echo "then restore $DATA/nova-hub.db.bak-deploy-$STAMP."
-  exit 1
-fi
+[ "$INTEGRITY" = ok ] || integrity_stop "the database integrity check reported a fault (above)."
 
 echo
 echo "=== the new tree loads ==="

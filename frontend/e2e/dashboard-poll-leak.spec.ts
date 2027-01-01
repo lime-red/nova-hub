@@ -25,8 +25,14 @@ test('a dashboard left before its first answer polls no more', async ({ page }) 
   await expect.poll(() => requests).toBe(1)
   await page.locator('.nav-link[href="/leagues"]').click()
   await expect(page).toHaveURL(/\/leagues$/)
+  // Wait for the held answer itself, however long the hub takes, so the
+  // clock only runs once the page has had it (#413 F3).
+  const first = page.waitForResponse('**/management/api/v1/dashboard')
   release()
-  await page.waitForTimeout(500)      // the held answer lands on a page that has gone
+  const answer = await first
+  expect(answer.ok()).toBeTruthy()
+  await answer.finished()
+  await page.waitForTimeout(500)      // the answer lands on a page that has gone
 
   await page.clock.runFor(65_000)
   await page.waitForTimeout(500)

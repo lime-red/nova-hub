@@ -4,7 +4,6 @@
 // the client page (a row per league) and the league page (a row per member).
 import { ref } from 'vue'
 import { leaguesApi, type LeagueStatusRow } from '@/services/api'
-import CopyTsvButton from '@/components/CopyTsvButton.vue'
 
 defineProps<{
   rows: LeagueStatusRow[]
@@ -13,7 +12,6 @@ defineProps<{
   loading?: boolean
 }>()
 
-const tableEl = ref<HTMLElement | null>(null)
 const expanded = ref<Set<string>>(new Set())
 const key = (r: LeagueStatusRow) => `${r.league_id}:${r.client_id}`
 
@@ -95,10 +93,7 @@ function roundTrip(days: number): string {
 </script>
 
 <template>
-  <div class="status-tools">
-    <CopyTsvButton :table="tableEl" />
-  </div>
-  <table ref="tableEl" class="table league-status">
+  <table class="table league-status">
     <thead>
       <tr>
         <th v-if="by === 'client'">League</th>
@@ -207,11 +202,6 @@ function roundTrip(days: number): string {
 </template>
 
 <style scoped>
-.status-tools {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.5rem;
-}
 .sub {
   font-size: 0.8rem;
   color: var(--color-text-muted);

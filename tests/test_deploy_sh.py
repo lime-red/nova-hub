@@ -41,7 +41,14 @@ echo "uv $*" >> "$log"
 
 FAKE_PYTHON = """#!/bin/sh
 case "$1" in
-  -c) case "$2" in *"import main"*) echo "app version: test"; exit 0 ;; esac ;;
+  -c) case "$2" in
+        *"import main"*) echo "app version: test"; exit 0 ;;
+        # $FAKE_INTEGRITY: what pragma integrity_check says, or "crash"
+        *"integrity_check"*) if [ -n "$FAKE_INTEGRITY" ]; then
+            [ "$FAKE_INTEGRITY" = crash ] && {{ echo "Traceback: boom" >&2; exit 1; }}
+            echo "$FAKE_INTEGRITY"; exit 0
+          fi ;;
+      esac ;;
   run.py) echo "validate: ${{FAKE_VALIDATE:-ok}}"; [ "${{FAKE_VALIDATE:-ok}}" = ok ]; exit $? ;;
 esac
 exec {python} "$@"
@@ -102,7 +109,8 @@ def hub(tmp_path):
     _git(live, "remote", "add", "origin", str(origin))
 
     def run(*args, **env):
-        base = {k: v for k, v in os.environ.items() if k != "NOVA_HUB_ALLOW_VENV_LOSSES"}
+        base = {k: v for k, v in os.environ.items()
+                if k not in ("NOVA_HUB_ALLOW_VENV_LOSSES", "NOVA_HUB_DB_URL")}
         full = {**base, "HOME": str(home), "NOVA_HUB_DIR": str(live),
                 "NOVA_HUB_DATA": str(data),
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", **env}
@@ -399,3 +407,36 @@ def test_the_status_view_needs_no_python(hub, tmp_path):
     result, _ = hub(PATH=f"{tmp_path / 'bin'}:{_no_python_path(tmp_path)}")
     assert result.returncode == 0, result.stdout
     assert "Usage: deploy.sh" in result.stdout
+
+
+@pytest.mark.parametrize("says", ["*** in database main ***\nPage 7: btreeInitPage() returns error code 11",
+                                  "crash"])
+def test_a_database_that_fails_its_integrity_check_stops_the_deploy(hub, says):
+    """#396: the check's result was only echoed, so a fault or a crash passed."""
+    _push_branch_with_pin(hub, "3.14")
+    result, _ = _deploy(hub, FAKE_INTEGRITY=says)
+    assert result.returncode == 1, result.stdout
+    assert "STOP: the database integrity check" in result.stdout
+    assert "Check the backup from before migrating" in result.stdout
+    assert "deploy.sh <previous tag>" not in result.stdout
+    assert "validate:" not in result.stdout
+    assert not (hub.home / "deploy-deployed-commit.txt").exists()
+
+
+def test_a_healthy_database_still_deploys(hub):
+    _push_branch_with_pin(hub, "3.14")
+    result, _ = _deploy(hub)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "integrity: ok" in result.stdout
+
+
+def test_a_database_url_override_stops_the_deploy_before_anything_moves(hub):
+    """#392: alembic would migrate the override while this backs up config.toml's."""
+    _push_branch_with_pin(hub, "3.14")
+    url = "postgresql://hub:s3cret-pass@db.example/hub"
+    result, log = _deploy(hub, NOVA_HUB_DB_URL=url)
+    assert result.returncode == 1, result.stdout
+    assert "STOP: NOVA_HUB_DB_URL is set" in result.stdout
+    assert "s3cret-pass" not in result.stdout + result.stderr
+    assert "database backup" not in result.stdout
+    assert not any(line.startswith("uv sync") for line in log)

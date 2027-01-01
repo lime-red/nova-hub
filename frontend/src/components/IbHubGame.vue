@@ -6,7 +6,6 @@
 // hub is holding and why. Freezing and thawing the league start here, and run
 // as a reset does (ResetProgress).
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import CopyTsvButton from '@/components/CopyTsvButton.vue'
 import ResetProgress from '@/components/ResetProgress.vue'
 import { apiError, gameResetApi, type IbGameState } from '@/services/api'
 
@@ -21,8 +20,6 @@ const typed = ref('')
 const busy = ref(false)
 const orderError = ref('')
 const orderId = ref<number | null>(null)   // the order started here, shown until dismissed
-const boardsEl = ref<HTMLElement | null>(null)
-const heldEl = ref<HTMLElement | null>(null)
 let timer: number | undefined
 
 const POLL_MS = 30_000
@@ -231,9 +228,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <!-- Boards -->
         <div class="section-head">
           <h4>Boards</h4>
-          <CopyTsvButton :table="boardsEl" />
         </div>
-        <div ref="boardsEl" class="scroll">
+        <div class="scroll">
           <table class="table">
             <thead>
               <tr>
@@ -288,10 +284,9 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <!-- Held packets -->
         <div class="section-head">
           <h4>Held packets <span class="text-muted small">({{ state.held.length }})</span></h4>
-          <CopyTsvButton v-if="state.held.length" :table="heldEl" />
         </div>
         <p v-if="!state.held.length" class="text-muted small">The hub is holding no packets.</p>
-        <div v-else ref="heldEl" class="scroll">
+        <div v-else class="scroll">
           <table class="table">
             <thead>
               <tr><th>File</th><th>From</th><th>Type</th><th>Why</th><th>Arrived</th><th>Deleted unread</th></tr>

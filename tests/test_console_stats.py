@@ -25,7 +25,7 @@ from backend.core.clock import utcnow
 from backend.core.database import get_db
 from backend.core.security import get_current_user, require_admin
 from backend.models.database import (
-    Base, League, Packet, ProcessingRun, ProcessingRunDay, ProcessingRunFile,
+    Base, Client, League, Packet, ProcessingRun, ProcessingRunDay, ProcessingRunFile,
     ProcessingRunLeague, SysopUser,
 )
 from backend.services.stats_service import StatsService
@@ -220,6 +220,27 @@ def test_the_activity_feed_reads_a_hub_on_10_as_board_0a(db, league, monkeypatch
     feed = StatsService(db).get_recent_activity(limit=5)
     assert sorted(i["type"] for i in feed) == ["download", "upload"]
     assert feed[0]["type"] == "download" and feed[1]["type"] == "upload"
+
+
+def test_a_nodelist_the_hub_published_is_a_download_to_its_member(db, league):
+    """#394: published from the system source "00", it read as the member
+    uploading it, though members can't upload a nodelist."""
+    board = Client(client_id="board02", client_secret="x", bbs_name="Board Two")
+    db.add(board)
+    db.flush()
+    p = Packet(filename="BRNODES.555", league_id=league.id, source_bbs_index="00",
+               dest_bbs_index="02", dest_client_id=board.id, sequence_number=0,
+               file_size=1, uploaded_at=utcnow())
+    db.add(p)
+    # A member's own packet from board 00's neighbour stays an upload.
+    _packet(db, league, "555B0201.001", utcnow() - timedelta(minutes=1))
+    db.commit()
+    feed = StatsService(db).get_recent_activity(limit=5)
+    nodelist = next(i for i in feed if "BRNODES.555" in i["description"])
+    assert nodelist["type"] == "download"
+    assert nodelist["description"].startswith("Board Two downloaded BRNODES.555")
+    packet = next(i for i in feed if "555B0201.001" in i["description"])
+    assert packet["type"] == "upload"
 
 
 # -- slow reads run in the thread pool (#369) ------------------------------------

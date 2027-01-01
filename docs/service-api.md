@@ -1,6 +1,6 @@
 # Nova Hub - Service API
 
-**Version:** 0.16.0
+**Version:** 0.17.0
 
 
 # Service API for nova_client

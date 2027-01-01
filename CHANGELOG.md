@@ -7,6 +7,234 @@ per change; a release gathers them here.
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-01
+
+### Added
+- **A live-rig dispatch takes `select` and `client`** (#282). `select` (a
+  pytest `-k` expression) reruns one scenario; `client` picks the nova-client
+  branch, tag or commit. `nightly.sh` refuses either outside a narrow pattern.
+  A selection that no part holds fails the run, as does a client that can't be
+  checked out, and a targeted run's release job is named "IB release
+  (targeted)": it isn't the release's deploy gate.
+  Dispatching the workflow on a branch is now the documented way to rig-test a
+  PR, instead of ssh.
+- **A failed rig run keeps its transcripts** (#282), in
+  `/srv/novatest/logs/runs/<run number>/<part>/attempt.*/` for 30 days, with
+  the scenarios' hubs' own transcripts, so the next run or a rerun no longer
+  overwrites them before anyone reads them.
+- **`deploy/check-logs.sh`, the post-deploy log check** (#283). It counts the
+  hub's error lines since a time and shows the last of them, on the host
+  or run over ssh from a checkout. An inline `journalctl … | grep ERROR…` typed
+  over ssh put the pattern into tailscaled's log of the command line, so every
+  production deploy set off a false "novahub-vtr error" alert. `deploy.sh` and
+  the README now name the script as the check.
+- **A league can be marked as a test league** (#291). An admin ticks "Test
+  league" in the league's Edit dialog; every league starts public, and the
+  migration leaves existing ones public. On the join form, and on a BBS's
+  "Ask to join more leagues", a test league carries a "Test" label and the line
+  "For testing. It may be reset without notice.", and comes after the public
+  leagues. It can still be chosen. The admin reviewing an application sees the
+  label on each test league it asks for. Run `alembic upgrade head`
+  (revision `b5d2e8f41c93`) before starting this release.
+- **The hub keeps a copy of an Immortal Barons upload it refuses with 409**
+  (#296), so a name collision can be diffed against the hub's own copy. Each
+  is kept under `packets/refused/<league>/<board>/` beside a record (name,
+  boards, client, address, both sizes and sha256s, the row it collided with).
+  The same bytes again only bump the record's count and last-seen time. At
+  most 50 different bodies are kept per league and board; they go with
+  `packet_retention_days`, and with retention off nothing is kept. The client
+  still gets its 409, whatever happens to the copy.
+- **The hub has an icon** (#304): lime's NovaHub starburst, as `favicon.ico`
+  (16, 32 and 48 px), `favicon.svg` (which follows the browser's light or dark
+  scheme) and a 180 px `apple-touch-icon.png`, linked from the console's
+  `index.html`. The hub serves these three names from the root of the build
+  before the SPA catch-all, from a fixed list, so `/favicon.ico` no longer
+  answers with `index.html`. Any other path still gets the SPA, and a missing
+  icon is a 404.
+- **Download a golden image from the Game Images page** (#361). It's admin
+  only, like the rest of the page, because a BRE or FE image carries the
+  game's registration keys. The hub checks the image against its manifest
+  first, sends the same `.tar.gz` that make_golden.py writes and Upload takes
+  in, and records each download in the audit log.
+- **The hub says when its own BRE or FE threw a packet away as a duplicate**
+  (#402). Both games skip a file whose 12-byte header they have already seen,
+  and two boards that write a packet in the same second write the same header.
+  After each run the hub matches the game's transcript against the files it was
+  given and marks the one it ignored, and the file read in its place.
+  - Member Status: a new state, "Hub game ignored a packet from it", names the
+    packet and what it was taken for, with an expandable list of the records
+    it held. It shows for 7 days.
+  - Attacks and traffic: anything that reached the hub only in that packet
+    shows as ignored by the hub game, not as delivered or awaiting pickup.
+  - The migration adds three nullable columns to `packets`.
+- **The hub says when its own Immortal Barons refused a packet from a board**
+  (#407). Member Status shows "Hub game refused a packet from it" with IB's own
+  reason, and an expandable list of what the packet held (its sections and how
+  many entries each had, never a message's text), as it does for a BRE or FE
+  duplicate (#402). The refused packet is also marked on Traffic and Attacks.
+  The usual cause is a board renamed in the hub but not in its own config. A
+  new nullable column, `packets.game_ignored_reason`, holds the reason: run
+  `alembic upgrade head`.
+
+### Changed
+- **The nightly live rig runs as three jobs: IB release, BRE and Falcon's Eye,
+  and IB trunk** (#306). Each passes or fails on its own, so IB trunk failing no
+  longer marks the IB release failed. The release job runs first and ends with
+  the build it played, as `IB release immortal-barons 0.3.1 (e5abb98)`.
+  `tests/live/run.sh --part ib-release|ib-trunk|games` plays one part by hand;
+  without it, a run plays all three as before.
+- **The nightly live rig's log shows what it is doing as it goes** (#306).
+  `nightly.sh` runs pytest with `-v` and live logging. It names each scenario
+  as it starts, streams the hub's own log lines (batches, packets, game runs)
+  while it plays, and lists the 15 slowest scenarios at the end. Before, with
+  `-q`, the Actions log showed nothing for half an hour, until a full row of
+  dots was done.
+- **The hub runs on Python 3.14, pinned in `.python-version`** (#314).
+  `requires-python` is `>=3.14`, and CI, the playbook and `uv sync` all take the
+  pin, so a bare `uv sync` can no longer pick uv's newest Python. Production
+  (3.13) and dev (3.12) each get a new venv on their next deploy: the dry run
+  says "rebuilds the venv", and goes ahead with `NOVA_HUB_ALLOW_VENV_LOSSES=1`.
+- **deploy.sh's dry run reads the target's `.python-version`** (#314), so it
+  sees a Python change coming instead of judging on uv's newest.
+- **`deploy.sh --here` stops before building the venv afresh** (#314): a new
+  venv keeps nothing uv.lock lacks, which on dev is the telemetry wrapper (#213).
+- **Under systemd the hub's log lines carry their syslog priority** (#323).
+  Errors are priority err in the journal, warnings warning, and each line of a
+  traceback too, so `journalctl -u nova-hub -p err` lists them with no text
+  matching. uvicorn's own lines get the same treatment. `deploy/check-logs.sh`
+  counts an entry at err or worse as well as the words it matched before,
+  reading each entry's priority and message together (`-o json`, so it needs
+  python3 on the host).
+  Outside the journal (a terminal, a file, the tests) nothing changes.
+- **The league page's information panel is tidier** (#333):
+  - **Hub's board** shows just `1 RELAY` or `1`, with an ⓘ that explains what it means.
+  - **The nodelist** opens a modal. It shows when the nodelist was written and
+    its text in a scrollable box, with Download and (for admins) Regenerate,
+    which reloads the text.
+  - **The Coordinator key** opens a modal with the whole key and the command a
+    board without a client uses to record it.
+  - **Run Preflight** has a tooltip saying it only reads, and is safe on a
+    league under way.
+- **Migration `e9c4b7a2d815`** adds three indexes:
+  `ix_processing_run_files_league_type`, `ix_packets_league_source_uploaded`
+  and `ix_packets_league_dest_uploaded`. Each is created only if it's missing,
+  followed by a bounded `ANALYZE`.
+- **CI cancels a PR's superseded test run** (common/homelab#66). A new push to
+  a PR cancels that PR's `tests` run still queued or running, so a burst of
+  rebases costs the one shared runner one run. Runs on `main`, releases and the
+  live rig are never cancelled.
+
+### Fixed
+- **The new-league rig scenario tells which side lost node 02's IP message**
+  (#280). It reads the records of node 02's packet as sent and of the hub's
+  packet for node 03, and names both when node 03 misses an item. If node 02's
+  packet holds no message, the scenario has the game pack what it still holds
+  (OUTBOUND) and sends that too, failing as a game-side loss if there is none.
+- **The multi-day rig scenarios retry a game day whose run never reached
+  maintenance** (#281). Now and then a dated BRE run prints its start-up and
+  nothing more. `rig.node.maintain()` runs it once more, as `force_packet`
+  already did for REQUEST and OUTBOUND, and fails with both transcripts' tails
+  if it still did nothing.
+- **Cancelling a live-rig run no longer starts its later parts** (#310). The
+  games and IB-trunk jobs ran under `if: always()`, which runs after a Cancel
+  too. So cancelling stopped the part under way, then started the next one. They
+  now run under `!cancelled()`: after a pass or a failure, but not after a
+  Cancel.
+- **A live-rig run can be cancelled** (#310). Cancelling the workflow used to
+  leave pytest and the games playing on under sudo, holding the rig lock, and
+  the job stuck as running. The rig lock now stops the whole run when the shell
+  that started it is killed, its sudo is killed, or a TERM, INT or HUP reaches
+  it, and frees the lock.
+- **The BRE emission-schedule rig tests require every game day to reach
+  maintenance** (#321). A dud run on a day meant to be silent wrote no packet
+  and passed for a silent day. Those runs now go through `rig.node.maintain()`,
+  which retries once and otherwise fails. FE's runs are unchanged: the
+  maintenance markers were read from BRE transcripts only.
+- **An application for a league with no free BBS index** opens again. The review
+  leaves that league's index empty for the admin to settle, instead of failing
+  to load, which had also blocked rejecting the application or granting its
+  other leagues (#324).
+- **League Status no longer warns about boards whose only difference is a
+  newer game protocol** (#344). An IB rules fingerprint is computed per
+  protocol, so right after a game update a board and the hub can differ with
+  the same settings. When the two sides state different protocols, the board
+  now shows "Updated; waiting for the hub's next packet" instead of a
+  warning. A real mismatch is now labelled "Ruleset differs from the
+  league's", and its detail gives both fingerprints and says this is normal
+  for a short time after an update or a rules change. Rows gain `protocol`
+  and `hub_protocol`.
+- **On 31 December, League Status no longer says no board has sent a recon**
+  (#363). BRE and FE write that day's date in BBSINFO as `01/00/<next year>`.
+  The hub couldn't read day 00, so it showed every BRE and FE board as "Hub
+  game has not heard from it". Day 00 of a month now reads as the day before
+  its first.
+- **The Clients list no longer takes 30 seconds** (#363). On prod it
+  took about 30 s, and because the request ran on the event loop, every other
+  request (the clients' polls included) waited behind it. It now runs in the
+  thread pool and reads the BBSINFO and ROUTEINFO listings and the hub's IB
+  games once rather than once per client. Its counts and last-packet times now
+  come from indexes alone.
+- **The dashboard, a league's member status and turnaround, a client's league
+  status, and the processing runs list no longer hold up every other request**
+  (#369). They were `async def` handlers doing blocking database work on the
+  event loop, so boards' polls waited behind them. They now run in the thread
+  pool, at most four at a time so polls always find a database connection.
+  Each reads from one snapshot, begun before the user's access is read, so the
+  rows and what the user may see agree. The Clients list (#365) takes the same
+  path. The pages that show these reads (the dashboard, the Clients list, the
+  runs, member and league status, turnaround) keep only their newest answer.
+- **Run Preflight on a league whose game setup failed** now explains that the
+  setup has to succeed first, and the button is disabled in that state, instead
+  of the request failing with a server error (#370).
+- **Edit League no longer tells an Immortal Barons league that it needs a hub
+  FidoNet address** (#372). For IB the field says it's optional, and that the
+  roster shows a dash in its place when it's empty.
+- **Approving an application no longer grants the hub's own BBS index**
+  (#374). A board granted `[hub] bbs_index` was left out of the generated
+  nodelist without a word. Approval now refuses it, and the review never
+  suggests it, including for a board that already held it in another league.
+  Adding or editing a member on the league page refuses it too.
+- **A hub whose `[hub] bbs_index` isn't 1 is the same board everywhere** (#378,
+  #379). League Status and member watching read it as hex, so a hub on 10 took
+  board 16 for itself and stopped watching that member; packet routing, the
+  sequence check and the attack and traffic traces compared the raw setting
+  against hex packet names. All now read it as the nodelist generator does
+  (decimal), and compare packets on its hex form. The league page's routing
+  preview shows the hub's real node number instead of always 1.
+- **One recon dated day 00 of January in year 1 no longer loses a board's whole
+  BBSINFO listing** (#385).
+- **A failed config validation stops a deploy** (#382). `deploy.sh` piped
+  `run.py --validate` into `tail`, whose exit status hid the failure, so a dev
+  deploy restarted and a pinned one said "Deployed".
+- **A pinned deploy that stopped partway can be run again** (#381). The
+  checkout comes before the venv, frontend, migrations and validation, so a
+  rerun used to see HEAD at the target and say "Nothing to do". The script now
+  records the commit only once every step has passed
+  (`~/deploy-deployed-commit.txt`), and a rerun at a checked-out but unfinished
+  target does every step again, keeping the rollback commit it had.
+- **Retrying a deploy names the right backup and rollback commit** (#381). An
+  attempt that has started changing the hub leaves a pending record in the data
+  folder. Until a deploy finishes, every attempt keeps its rollback commit.
+  Before migrations a retry takes a fresh backup, since the running hub kept
+  taking writes. After them it keeps the backup from before migrating, never
+  prunes it, and stops if `config.toml` now names another database.
+- **A BRE or FE reset that starts the game on 31 Dec no longer fails its
+  read-back** (#383). The editor shows that day as "01/00/<next year>", and the
+  hub now reads day 00 as the day before the 1st, as it does for recon since
+  #364. A Game Start dated that way also decodes its start and join dates
+  instead of dropping them.
+- **Two more readers take a hub on an index other than 1 for the right board**
+  (#388, #389). The attack journeys trusted coordinator-only records from
+  member 16 instead of from a hub on 10, and the dashboard's activity feed
+  showed that hub's packets as uploads. Both now compare packet names with the
+  index in hex, as #378 did for the rest.
+- **A deploy can rebuild a venv that has lost its interpreter** (#390).
+  `deploy.sh` read `config.toml` and backed up the database with
+  `.venv/bin/python`, so after a rebuild cut short every retry stopped before uv
+  could rebuild the venv. Until the sync it now uses the venv's Python if it
+  runs, else the one uv finds for the pin, else the host's `python3`, and stops
+  with nothing changed if none has `tomllib` and `sqlite3`.
+
 ## [0.16.0] - 2026-12-17
 
 ### Added

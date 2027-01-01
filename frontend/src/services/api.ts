@@ -120,7 +120,9 @@ export interface IgnoredPacket {
   processed_at: string | null
   run_id: number | null
   duplicate_of: string | null   // null: a file from an earlier run
-  records: { type: string; src: number; dst: number; size: number }[]
+  reason?: string | null        // IB: why its game refused it (#407)
+  // BRE, FE: each record as the transcript lists it; IB: each section and its entries
+  records: { type: string; src?: number | null; dst?: number | null; size?: number | null; count?: number | null }[]
 }
 
 // What the hub's copy of the game says about a BBS, as the league's players see it.
@@ -154,7 +156,7 @@ export interface GameView {
 
 export type LeagueState =
   | 'not_polling' | 'offline' | 'stopped_polling' | 'backlog'
-  | 'held' | 'below_min' | 'packet_ignored' | 'game_silent' | 'routes_around_hub' | 'rules_pending' | 'other_rules' | 'out_of_date'
+  | 'held' | 'below_min' | 'packet_ignored' | 'packet_refused' | 'game_silent' | 'routes_around_hub' | 'rules_pending' | 'other_rules' | 'out_of_date'
   | 'ok' | 'not_member'
 
 // One BBS in one league. `restricted`: a sysop's view of a BBS they do not

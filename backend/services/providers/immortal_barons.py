@@ -43,6 +43,8 @@ from typing import Optional
 
 from backend.core.clock import utcnow
 from backend.models.database import Client, League, LeagueMembership, Packet
+from backend.services import game_refused
+from backend.services.ib_hub_game import HELD_DIR
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter
 from backend.services.league_games import league_game
@@ -179,6 +181,7 @@ class ImmortalBaronsProvider(GameProvider):
             by_name[packet.filename].append(packet)
 
         delivered = []
+        handed = []         # (the hub's row, the bytes the game was given)
         for name, rows in by_name.items():
             src = hub_inbound / name
             if not src.is_file():
@@ -192,11 +195,31 @@ class ImmortalBaronsProvider(GameProvider):
                                  f"neither was changed")
                 else:
                     delivered.append(dest)
+                    try:
+                        handed.append((next(r for r in rows if r.dest_bbs_index == hub),
+                                       dest.read_bytes()))
+                    except OSError:
+                        pass
             if any(r.dest_bbs_index != hub for r in rows):
                 outcome = place_without_overwrite(src, hub_outbound / name, move=False)
                 if outcome == "collision":
                     logger.error(f"{hub_outbound / name} already holds a different packet "
                                  f"under this name; the members are not sent this one")
+
+        # The roster the game runs with, read before it runs: a rename after
+        # the run must not count against a packet the game took.
+        try:
+            roster = (data / game_for_letter(league.game_type).nodes_file).read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            roster = None
+
+        # Every packet the game will find, to know whether what it was handed
+        # this run is all of it (game_refused.find's `complete`).
+        try:
+            inventory = {f.name for f in game_inbound.iterdir() if is_packet_file(f)}
+        except OSError:
+            inventory = None
 
         argv = [str(install.binary), *install.ib_args]
         timeout = install.timeout
@@ -209,6 +232,13 @@ class ImmortalBaronsProvider(GameProvider):
         # after applying the rest and writing its outbox. So what it took is
         # marked taken and what it wrote is delivered either way, and the run is
         # still reported failed, which is the alarm the game meant to raise.
+        # Only what the game consumed: a file still in its inbound, or set
+        # aside in its held folder, was not refused (F2).
+        consumed = [(p, body) for p, body in handed
+                    if not (game_inbound / p.filename).exists()
+                    and not (data / HELD_DIR / p.filename).exists()]
+        complete = inventory is not None and inventory == {p.filename for p, _ in handed}
+        self._find_refused(league, run_id, result.get("output"), consumed, roster, complete)
         for name, rows in by_name.items():
             for r in rows:
                 r.processed_at = utcnow()
@@ -235,6 +265,22 @@ class ImmortalBaronsProvider(GameProvider):
             )
         service._unconsumed_count += len(unconsumed)
         return result
+
+    @staticmethod
+    def _find_refused(league: League, run_id: int, output: Optional[str], handed: list,
+                      roster: Optional[str], complete: bool = False) -> None:
+        """Mark what the game refused (game_refused, #407). Never fatal: the
+        run's own outcome stands whatever this finds."""
+        try:
+            refused = game_refused.find(output, handed, roster, complete)
+            game_refused.mark(refused, run_id)
+        except Exception as e:
+            logger.warning(f"Could not tell which packets Immortal Barons {league.full_id} "
+                           f"refused: {e}")
+            return
+        for r in refused:
+            logger.warning(f"Immortal Barons {league.full_id} refused {r.packet.filename}: "
+                           f"{r.reason}")
 
     def outbound_dir(self, service, league: League) -> Optional[Path]:
         paths = self._paths(service.config, league)

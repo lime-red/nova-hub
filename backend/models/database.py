@@ -484,6 +484,8 @@ class Packet(Base):
     game_ignored_run_id = Column(Integer, nullable=True)
     game_duplicate_of = Column(String(50), nullable=True)
     game_ignored_records = Column(Text, nullable=True)
+    # IB: why its game refused the packet, in its words (game_refused, #407).
+    game_ignored_reason = Column(Text, nullable=True)
 
     # Relationships
     league = relationship("League", back_populates="packets")

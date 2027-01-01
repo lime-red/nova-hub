@@ -11,9 +11,13 @@ const authStore = useAuthStore()
 const POLL_INTERVAL_MS = 30_000
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+// Left before the first load answered: start no timer then, or it would poll
+// for the rest of the session with no page to clear it (#398).
+let disposed = false
 
 onMounted(async () => {
   await dashboardStore.loadDashboard()
+  if (disposed) return
   pollTimer = setInterval(() => {
     // A poll waits for the load before it: a newer request makes an older
     // one's answer stale, so polls that outpaced a slow hub would discard
@@ -23,6 +27,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   if (pollTimer !== null) {
     clearInterval(pollTimer)
     pollTimer = null

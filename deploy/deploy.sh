@@ -225,6 +225,14 @@ fi
 [ "$PY" = .venv/bin/python ] || echo "the venv has no working Python: using $PY until it is synced"
 
 DB=$(database_path)
+# alembic migrates NOVA_HUB_DB_URL ahead of config.toml (alembic/env.py), and
+# this script backs up and checks config.toml's database: one left set from a
+# rehearsal would have it back up one database and migrate another (#392).
+if [ -n "${NOVA_HUB_DB_URL:-}" ]; then
+  echo "STOP: NOVA_HUB_DB_URL is set ($NOVA_HUB_DB_URL). A deploy migrates the"
+  echo "database config.toml names ($DB). Unset it and run again. Nothing has changed."
+  exit 1
+fi
 # Before anything moves: a missing tool found halfway through would leave the
 # hub half deployed.
 [ -n "$UV" ] || { echo "STOP: no uv on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
@@ -518,7 +526,21 @@ write_pending migrating
 step .venv/bin/alembic upgrade head
 echo "now at:"
 .venv/bin/alembic current 2>&1 | tail -1
-echo "integrity: $(db_integrity "$DB")"
+# A check that can't run, or that finds a fault, stops the deploy before
+# anything validates or reports it done (#396).
+INTEGRITY=$(db_integrity "$DB") || {
+  echo "STOP: the database integrity check could not run on $DB."
+  echo "The migrations have been applied. To go back: ~/deploy.sh <previous tag>,"
+  echo "then restore $DATA/nova-hub.db.bak-deploy-$STAMP."
+  exit 1
+}
+echo "integrity: $INTEGRITY"
+if [ "$INTEGRITY" != ok ]; then
+  echo "STOP: the database integrity check reported a fault (above)."
+  echo "The migrations have been applied. To go back: ~/deploy.sh <previous tag>,"
+  echo "then restore $DATA/nova-hub.db.bak-deploy-$STAMP."
+  exit 1
+fi
 
 echo
 echo "=== the new tree loads ==="

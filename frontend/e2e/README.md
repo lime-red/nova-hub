@@ -46,3 +46,7 @@ infisical-run --path /ci -- pnpm test:ui
 The tests run against whatever the dev hub is serving, so testing a branch
 means putting it on dev first. Agree that with lime: the dev checkout is
 shared.
+- `dashboard-poll-leak.spec.ts` leaves the dashboard while its first load is
+  held back, then runs the page clock past two poll intervals, and checks
+  that no further `/dashboard` request goes out (#398). It changes nothing on
+  the hub; run it against the branch's `pnpm exec vite`.

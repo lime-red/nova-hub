@@ -45,6 +45,7 @@ from backend.core.clock import utcnow
 from backend.models.database import Client, League, LeagueMembership, Packet
 from backend.services import game_refused
 from backend.services.ib_hub_game import HELD_DIR
+from backend.services.league_utils import board_clients
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter
 from backend.services.league_games import league_game
@@ -322,6 +323,7 @@ class ImmortalBaronsProvider(GameProvider):
 
             checksum = hashlib.sha256(content).hexdigest()
             added = []
+            boards = board_clients(db, league.id)
             for dest in self.recipients(db, league, info, hub):
                 exists = db.query(Packet.id).filter(
                     Packet.league_id == league.id, Packet.filename == name,
@@ -334,6 +336,7 @@ class ImmortalBaronsProvider(GameProvider):
                     league_id=league.id,
                     source_bbs_index=info["source_bbs_index"],
                     dest_bbs_index=dest,
+                    dest_client_id=boards.get(dest.upper()),
                     sequence_number=info["sequence_number"],
                     file_size=len(content),
                     checksum=checksum,

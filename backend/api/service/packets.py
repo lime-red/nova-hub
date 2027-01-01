@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Optional
@@ -20,7 +21,7 @@ from backend.logging_config import get_logger
 from backend.models.database import Client, ClientLeaguePoll, League, LeagueMembership, Packet
 from backend.schemas.packets import BINARY, PacketInfo, PacketListResponse, PacketUploadResponse
 from backend.services.games import LEAGUE_ID_REGEX, game_for_letter, nodelist_game
-from backend.services.league_utils import board_hex, parse_league_id
+from backend.services.league_utils import board_clients, board_hex, parse_league_id
 from backend.services.packet_service import parse_packet_filename
 from backend.services import refused_uploads
 from backend.services.processing_service import find_file_case_insensitive
@@ -256,11 +257,16 @@ async def upload_packet(
     inbound_dir.mkdir(parents=True, exist_ok=True)
 
     filepath = inbound_dir / normalized_filename
-    filepath.write_bytes(content)
+    # Whole or not at all: a run claims inbound files by renaming them (#406),
+    # and must never take one half written.
+    partial = inbound_dir / f".{normalized_filename}.{os.getpid()}.{id(content)}.part"
+    partial.write_bytes(content)
+    os.replace(partial, filepath)
 
     # One row per board it goes to (file data stored on disk, not in DB): one
     # for an SR packet, one per board for an Immortal Barons broadcast.
     hub = index_hex(get_config().get("hub.bbs_index") or "01")
+    boards = board_clients(db, league.id)
     rows = [
         Packet(
             filename=normalized_filename,
@@ -271,6 +277,7 @@ async def upload_packet(
             file_size=len(content),
             checksum=file_hash,
             source_client_id=client.id,
+            dest_client_id=boards.get(dest.upper()),
         )
         for dest in provider.recipients(db, league, packet_info, hub)
     ]
@@ -367,7 +374,10 @@ async def list_packets(
 
     # A row is deliverable once processing has put its file in hub outbound;
     # before that a download of it is a 404.
-    query = db.query(Packet).filter(or_(*filters), Packet.processed_at != None)
+    # Only rows made for this client (#409): a board index can change hands,
+    # and what was queued for the last holder is not the new one's.
+    query = db.query(Packet).filter(or_(*filters), Packet.processed_at != None,
+                                    Packet.dest_client_id == client.id)
 
     if unread:
         query = query.filter(Packet.downloaded_at == None)
@@ -556,7 +566,8 @@ async def _download_packet(
     packet = (
         db.query(Packet)
         .filter(Packet.league_id == league.id, Packet.filename == filename,
-                Packet.dest_bbs_index == membership_bbs_hex)
+                Packet.dest_bbs_index == membership_bbs_hex,
+                Packet.dest_client_id == client.id)     # #409, as in the listing
         .order_by(Packet.is_downloaded.asc(), Packet.uploaded_at.desc())
         .first()
     )

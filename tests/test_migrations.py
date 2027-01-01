@@ -339,3 +339,52 @@ class TestStatusLookupIndexes:
             engine.dispose()
         command.upgrade(cfg, "head")
         assert all(self.NAMES[t] <= n for t, n in self._names(migrated_db).items())
+
+
+class TestDeliveryOwnersAreFilledIn:
+    """f1c7a3d94e28 gives each delivery still waiting the client that holds
+    its board, unless that member joined after the row was made (#409)."""
+
+    BEFORE = "e8b3f6a1d205"
+
+    def test_waiting_rows_get_their_boards_holder(self, tmp_path, monkeypatch):
+        import sqlite3
+
+        db_path = tmp_path / "owners.db"
+        monkeypatch.setenv("NOVA_HUB_DB_URL", f"sqlite:///{db_path}")
+        cfg = _alembic_config(db_path)
+        command.upgrade(cfg, self.BEFORE)
+        con = sqlite3.connect(db_path)
+        con.executemany(
+            "INSERT INTO clients (id, client_id, client_secret, bbs_name) VALUES (?, ?, 'x', ?)",
+            [(1, "two", "Two"), (2, "sixteen", "Sixteen"), (3, "late", "Late")])
+        con.execute("INSERT INTO leagues (id, league_id, game_type, name) VALUES (1, '555', 'B', 'x')")
+        con.executemany(
+            "INSERT INTO league_memberships (client_id, league_id, bbs_index, is_active, joined_at)"
+            " VALUES (?, 1, ?, ?, ?)",
+            [(1, 2, 1, "2026-01-01 00:00:00"), (2, 16, 1, "2026-01-01 00:00:00"),
+             (3, 4, 1, "2026-06-01 00:00:00")])
+        rows = [  # id, dest, uploaded_at, downloaded_at, dest_client_id
+            (1, "02", "2026-03-01 00:00:00", None, None),      # waiting: gets client 1
+            (2, "10", "2026-03-01 00:00:00", None, None),      # board 16 is 10 in hex
+            (3, "02", "2026-03-01 00:00:00", "2026-03-02 00:00:00", None),  # history
+            (4, "04", "2026-03-01 00:00:00", None, None),      # before "late" joined
+            (5, "07", "2026-03-01 00:00:00", None, None),      # nobody holds 07
+            (6, "02", "2026-03-01 00:00:00", None, 2),         # already has one
+        ]
+        con.executemany(
+            "INSERT INTO packets (id, filename, league_id, source_bbs_index, dest_bbs_index,"
+            " sequence_number, file_size, uploaded_at, downloaded_at, is_downloaded,"
+            " dest_client_id) VALUES (?, 'f', 1, '01', ?, 1, 1, ?, ?, ?, ?)",
+            [(i, d, u, dl, dl is not None, c) for i, d, u, dl, c in rows])
+        con.commit()
+        con.close()
+
+        command.upgrade(cfg, "head")
+
+        con = sqlite3.connect(db_path)
+        try:
+            got = dict(con.execute("SELECT id, dest_client_id FROM packets").fetchall())
+        finally:
+            con.close()
+        assert got == {1: 1, 2: 2, 3: None, 4: None, 5: None, 6: 2}

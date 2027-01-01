@@ -135,6 +135,7 @@ def test_download_direct_routed_packet(api_client, tmp_path):
             league_id=league.id,
             source_bbs_index="02",
             dest_bbs_index="03",
+            dest_client_id=hub_client.id,    # the board's holder when it was made (#409)
             sequence_number=1,
             file_size=len(content),
             checksum="hash",

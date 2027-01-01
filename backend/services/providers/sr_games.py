@@ -9,6 +9,7 @@ nodes file.
 """
 
 import hashlib
+import os
 import shutil
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from backend.models.database import League, Packet, ProcessingRunFile
 from backend.services.attack_trace import record_safely
 from backend.services.games import game_for_letter, nodelist_game
 from backend.services.league_games import league_game
+from backend.services.league_utils import board_clients
 from backend.services.packet_service import parse_packet_filename
 from backend.services.providers.base import (
     GameProvider, hub_hex, logger, publish_nodelist, quarantine,
@@ -67,6 +69,7 @@ class SRGamesProvider(GameProvider):
         # Hub packet directories (where packets arrive/depart for the hub)
         hub_inbound_dir = Path(data_dir) / "packets" / "inbound"
         hub_outbound_dir = Path(data_dir) / "packets" / "outbound"
+        hub_processed_dir = Path(data_dir) / "packets" / "processed"
 
         # Game processing directories (where BRE/FE looks for packets)
         install = league_game(service.config, league)
@@ -75,6 +78,27 @@ class SRGamesProvider(GameProvider):
         game_inbound_dir, game_outbound_dir = install.inbound, install.outbound
         game_inbound_dir.mkdir(parents=True, exist_ok=True)
         game_outbound_dir.mkdir(parents=True, exist_ok=True)
+
+        # #406: each upload this batch hands the game is first moved out of hub
+        # inbound into a folder of this run's own, and archived from there. An
+        # upload arriving under the same name while the game runs lands in a
+        # fresh inbound file, for the next batch, instead of being archived as
+        # though this one had processed it. What isn't archived goes back.
+        claim_dir = Path(data_dir) / "packets" / "claimed" / str(run_id)
+        claimed: dict = {}
+
+        def claim(filename: str) -> Optional[Path]:
+            held = claimed.get(filename.upper())
+            if held is not None and held.exists():
+                return held
+            src = _find(hub_inbound_dir, filename)
+            if src is None:
+                return None
+            claim_dir.mkdir(parents=True, exist_ok=True)
+            dst = claim_dir / src.name
+            os.replace(src, dst)
+            claimed[filename.upper()] = dst
+            return dst
 
         try:
             # Step 1: Copy packets from hub inbound to game inbound (case-insensitive)
@@ -85,7 +109,7 @@ class SRGamesProvider(GameProvider):
             # with the row whose checksum it matches, the newest if several.
             handed = {}
             for packet in packets:
-                src = _find(hub_inbound_dir, packet.filename)
+                src = claim(packet.filename)
 
                 if src:
                     dst = game_inbound_dir / packet.filename
@@ -123,7 +147,6 @@ class SRGamesProvider(GameProvider):
                                 if not path.exists()])
 
             # Step 3: Mark packets as processed and archive (case-insensitive)
-            hub_processed_dir = Path(data_dir) / "packets" / "processed"
             hub_processed_dir.mkdir(parents=True, exist_ok=True)
             hub_outbound_dir.mkdir(parents=True, exist_ok=True)
 
@@ -134,8 +157,10 @@ class SRGamesProvider(GameProvider):
                 packet.processed_at = utcnow()
                 packet.is_processed = True
 
-                # Archive - move from hub inbound to hub processed
-                src = _find(hub_inbound_dir, packet.filename)
+                # Archive - move this batch's claimed copy to hub processed
+                src = claimed.get(packet.filename.upper())
+                if src is not None and not src.exists():
+                    src = None
 
                 if src:
                     # If direct routed (not for hub), copy to outbound first
@@ -189,6 +214,33 @@ class SRGamesProvider(GameProvider):
         except Exception as e:
             logger.error(f"Error processing {game_type}: {e}")
             return {"status": "error", "error": str(e)}
+        finally:
+            self._unclaim(claimed, claim_dir, hub_inbound_dir, hub_processed_dir)
+
+    @staticmethod
+    def _unclaim(claimed: dict, claim_dir: Path, inbound: Path, processed: Path) -> None:
+        """Put back in hub inbound what this batch claimed and didn't archive
+        (the game failed, or the run stopped), for the next batch. If a newer
+        upload has taken the name meanwhile, the claimed copy goes to hub
+        processed beside it, renamed, so neither is lost. Never raises."""
+        for path in claimed.values():
+            try:
+                if not path.exists():
+                    continue
+                if _find(inbound, path.name) is None:
+                    os.replace(path, inbound / path.name)
+                    continue
+                processed.mkdir(parents=True, exist_ok=True)
+                kept = processed / f"{path.name}.superseded-{claim_dir.name}"
+                os.replace(path, kept)
+                logger.warning(f"{path.name}: a newer upload took its name while the run "
+                               f"that claimed it failed; the older copy is kept as {kept}")
+            except OSError as exc:
+                logger.error(f"Could not put back {path} after the run: {exc}")
+        try:
+            claim_dir.rmdir()
+        except OSError:
+            pass
 
     @staticmethod
     def _find_ignored(league: League, run_id: int, output: str, consumed: list) -> None:
@@ -407,6 +459,8 @@ class SRGamesProvider(GameProvider):
                     existing.source_bbs_index = packet_info["source_bbs_index"]
                     existing.dest_bbs_index = packet_info["dest_bbs_index"]
                     existing.sequence_number = packet_info["sequence_number"]
+                    existing.dest_client_id = board_clients(service.db, target.id).get(
+                        packet_info["dest_bbs_index"].upper())
                     existing.file_size = len(content)
                     existing.checksum = file_hash
                     existing.processing_run_id = run_id
@@ -423,6 +477,8 @@ class SRGamesProvider(GameProvider):
                         source_bbs_index=packet_info["source_bbs_index"],
                         dest_bbs_index=packet_info["dest_bbs_index"],
                         sequence_number=packet_info["sequence_number"],
+                        dest_client_id=board_clients(service.db, target.id).get(
+                            packet_info["dest_bbs_index"].upper()),
                         file_size=len(content),
                         checksum=file_hash,
                         processing_run_id=run_id,

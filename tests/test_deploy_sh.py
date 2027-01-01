@@ -459,6 +459,21 @@ def test_the_integrity_check_reads_a_database_whose_name_has_uri_characters(hub,
     assert not (tmp_path / "hub").exists(), "the check opened the path cut at '#'"
 
 
+def test_a_database_path_with_a_question_mark_is_refused_before_anything_moves(hub, tmp_path):
+    """#419 F1: alembic reads '?' as a URL query and would migrate the path cut
+    there, while the backup and the integrity check read it whole."""
+    odd = tmp_path / "hub?2.db"
+    (hub.live / "config.toml").write_text(f'[database]\npath = "{odd}"\n')
+    _push_branch_with_pin(hub, "3.14")
+    result, log = _deploy(hub)
+    assert result.returncode != 0
+    assert "has a '?' in it" in result.stdout
+    assert "Nothing has changed" in result.stdout
+    assert "database backup" not in result.stdout
+    assert not any(line.startswith("uv sync") for line in log)
+    assert not list(tmp_path.glob("hub*"))
+
+
 def test_the_success_banner_says_how_to_roll_back_a_migration(hub):
     """#415: it said to deploy the previous tag first, which can't read the
     new schema."""

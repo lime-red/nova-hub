@@ -237,6 +237,15 @@ if [ -n "${NOVA_HUB_DB_URL:-}" ]; then
   echo "database config.toml names ($DB). Unset it and run again. Nothing has changed."
   exit 1
 fi
+# The hub and alembic put the path into a SQLAlchemy URL, where '?' starts the
+# query: they would migrate the path cut there, while the backup and the
+# integrity check read it whole (#419 F1).
+case "$DB" in
+  *\?*)
+    echo "STOP: the database path in config.toml has a '?' in it, which the hub and"
+    echo "alembic read as the start of a URL query. Rename it. Nothing has changed."
+    exit 1 ;;
+esac
 # Before anything moves: a missing tool found halfway through would leave the
 # hub half deployed.
 [ -n "$UV" ] || { echo "STOP: no uv on this host (not on PATH, nor in $TOOL_PLACES)"; exit 1; }
